@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>zapretctl — управление zapret</title>
+<style>
+/*{{CSS}}*/
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">Z</div>
+      <div>
+        <div class="brand-title">zapretctl</div>
+        <div class="brand-sub">управление zapret · Windows</div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav-btn active" data-tab="home">Главная</button>
+      <button class="nav-btn" data-tab="strategies">Стратегии</button>
+      <button class="nav-btn" data-tab="tests">Тесты</button>
+      <button class="nav-btn" data-tab="sites">Сайты</button>
+      <button class="nav-btn" data-tab="updates">Обновления и hosts</button>
+      <button class="nav-btn" data-tab="diagnostics">Диагностика</button>
+    </nav>
+    <div class="side-footer">
+      <div id="versionLine" class="muted small">версия …</div>
+      <div id="elevatedBadge" class="badge">проверка прав…</div>
+      <button id="btnElevate" class="btn small hidden">Запустить от администратора</button>
+      <button id="btnTheme" class="btn small ghost">Светлая тема</button>
+      <button id="btnHideTray" class="btn small ghost">Свернуть в трей</button>
+      <div id="bridgeWarning" class="badge fail hidden">нет связи с zapretctl</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="pageTitle">Главная</h1>
+      <div class="top-actions">
+        <span id="updatedAt" class="muted small"></span>
+        <button id="btnRefresh" class="btn ghost small">Обновить</button>
+      </div>
+    </header>
+
+    <!-- ГЛАВНАЯ -->
+    <section class="tab active" id="tab-home">
+      <div class="grid cards4">
+        <div class="card">
+          <div class="card-top"><span id="dotZapret" class="dot"></span>Служба zapret</div>
+          <div class="card-value" id="svcZapret">—</div>
+          <div class="card-sub" id="svcZapretSub">проверка…</div>
+        </div>
+        <div class="card">
+          <div class="card-top"><span id="dotDivert" class="dot"></span>WinDivert</div>
+          <div class="card-value" id="svcDivert">—</div>
+          <div class="card-sub" id="svcDivertSub">проверка…</div>
+        </div>
+        <div class="card">
+          <div class="card-top"><span id="dotWinws" class="dot"></span>winws.exe</div>
+          <div class="card-value" id="winwsState">—</div>
+          <div class="card-sub" id="winwsStateSub">процесс обхода</div>
+        </div>
+        <div class="card">
+          <div class="card-top"><span id="dotElevated" class="dot"></span>Права</div>
+          <div class="card-value" id="elevatedState">—</div>
+          <div class="card-sub" id="elevatedStateSub">администратор Windows</div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <h2>Запуск стратегии</h2>
+        <div class="row">
+          <select id="mainStrategy" class="grow"></select>
+          <button id="btnRun" class="btn primary">Запустить</button>
+          <button id="btnStop" class="btn danger-outline">Остановить</button>
+        </div>
+        <p class="hint" id="runHint">Запуск поднимает <b>winws.exe</b> с выбранной стратегией. Для запуска нужны права администратора. Если установлена служба zapret, управляйте ей в блоке «Служба Windows» ниже.</p>
+        <div class="row" style="margin-top:8px">
+          <button id="btnOpenLogs" class="btn small ghost">Открыть папку логов winws</button>
+          <button id="btnShowLog" class="btn small ghost">Показать последний лог</button>
+          <span class="muted small">Вывод winws.exe теперь пишется в utils\logs</span>
+        </div>
+      </div>
+
+      <div class="grid cards3">
+        <div class="panel" style="margin-bottom:0">
+          <h3>Game Filter</h3>
+          <div id="gfStatus" class="card-value" style="font-size:16px">—</div>
+          <div class="seg" id="gfButtons">
+            <button data-gf="off">Выкл</button>
+            <button data-gf="all">TCP+UDP</button>
+            <button data-gf="tcp">TCP</button>
+            <button data-gf="udp">UDP</button>
+          </div>
+          <p class="hint">Расширяет обход на порты 1024–65535. Применяется после перезапуска zapret.</p>
+        </div>
+        <div class="panel" style="margin-bottom:0">
+          <h3>IPSet Filter</h3>
+          <div id="ipsetStatus" class="card-value" style="font-size:16px">—</div>
+          <button id="btnIpsetCycle" class="btn small">Переключить режим</button>
+          <p class="hint">loaded — список IP, none — только заглушка, any — все адреса. Переключение циклическое; нужен перезапуск zapret.</p>
+        </div>
+        <div class="panel" style="margin-bottom:0">
+          <h3>Авто-проверка обновлений</h3>
+          <div id="autoStatus" class="card-value" style="font-size:16px">—</div>
+          <button id="btnAutoToggle" class="btn small">Переключить</button>
+          <p class="hint">При включённой опции <b>запуск из консоли</b> (<code>run</code>) мягко проверяет новую версию на GitHub.</p>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <h2>Служба Windows <span class="muted small" style="font-weight:400">— автозапуск при входе в систему</span></h2>
+        <div class="row">
+          <button id="btnInstall" class="btn primary">Установить службу с выбранной стратегией</button>
+          <button id="btnUninstall" class="btn danger-outline">Удалить службу zapret</button>
+        </div>
+        <p class="hint">Установка пересоздаёт службу «zapret» поверх winws.exe и запускает её. Удаление останавливает и убирает службу. Действия требуют прав администратора; WinDivert не удаляется.</p>
+        <div id="serviceCmd" class="muted small mono" style="margin-top:8px;word-break:break-all"></div>
+      </div>
+    </section>
+
+    <!-- СТРАТЕГИИ -->
+    <section class="tab" id="tab-strategies">
+      <div class="panel">
+        <div class="row">
+          <h2 style="margin:0">Стратегии из general*.bat</h2>
+          <input type="search" id="strategySearch" class="grow" placeholder="Поиск по имени или описанию…" style="max-width:340px;margin-left:auto">
+        </div>
+        <div id="strategyList" class="strategy-list" style="margin-top:12px"></div>
+      </div>
+      <div class="panel">
+        <h2>Аргументы winws.exe</h2>
+        <div class="muted small" id="argsName" style="margin-bottom:8px">Выберите стратегию в списке выше</div>
+        <pre class="args" id="argsPreview">—</pre>
+      </div>
+    </section>
+
+    <!-- САЙТЫ -->
+    <section class="tab" id="tab-sites">
+      <div class="panel">
+        <h2>Проверка сайтов и автодобавление в списки</h2>
+        <p class="hint" style="margin-top:0">Введите адреса (по одному в строке или через запятую). Если сайт не загружается, его домен добавляется в <code>lists\list-general-user.txt</code>, а IP-адреса — в <code>lists\ipset-all.txt</code> и <code>lists\ipset-auto-user.txt</code>. Уже существующие записи и исключения не трогаются.</p>
+        <textarea id="siteInput" class="site-input" rows="4" spellcheck="false" placeholder="https://example.com&#10;rutracker.org&#10;https://www.youtube.com/watch?v=..."></textarea>
+        <div class="row" style="margin-top:12px">
+          <label class="check"><input type="checkbox" id="siteAdd" checked> Добавлять в списки, если сайт не загружается</label>
+          <label class="muted small">Таймаут, с <input type="number" id="siteTimeout" class="num" value="10" min="1" max="60"></label>
+          <button id="btnCheckSites" class="btn primary">Проверить сайты</button>
+        </div>
+        <div class="row">
+          <button id="btnFixSite" class="btn primary">Починить доступ к сайту (первый адрес)</button>
+          <button id="btnCheckTargets" class="btn">Проверить цели targets.txt</button>
+        </div>
+        <p class="hint">После добавления перезапустите zapret («Остановить» → «Запустить»), чтобы изменения применились. Проверка идёт напрямую с этого компьютера; если сайт загружается или уже есть в списках, ничего не меняется.</p>
+        <div id="siteFixResult"></div>
+        <div id="siteResults"></div>
+      </div>
+      <div class="panel">
+        <div class="row">
+          <h3 style="margin:0">Журнал авто-добавлений и откат</h3>
+          <button id="btnAutoHistory" class="btn small ghost" style="margin-left:auto">Обновить</button>
+        </div>
+        <div id="autoHistoryList" class="report-list"><span class="muted small">Загружаю…</span></div>
+      </div>
+      <div class="panel">
+        <h3>Как это работает</h3>
+        <p class="hint" style="margin-top:0">Сначала выполняется HTTPS-запрос. При ошибке соединения домен попадает в пользовательский hostlist (правила zapret начинают применять обход к этому SNI), а полученные через DNS IP — в ipset. <code>ipset-auto-user.txt</code> хранит только авто-добавленные IP, чтобы <code>update-ipset</code> и «Обновить все списки» их не теряли.</p>
+      </div>
+    </section>
+
+    <!-- ТЕСТЫ -->
+    <section class="tab" id="tab-tests">
+      <div class="panel">
+        <h2>Тесты стратегий</h2>
+        <div class="row">
+          <div class="seg" id="testModeButtons">
+            <button data-mode="standard" class="active">Standard (targets.txt)</button>
+            <button data-mode="dpi">DPI checkers (TCP 16–20 KB)</button>
+          </div>
+          <label class="check" style="margin-left:auto"><input type="checkbox" id="testAll" checked> Все стратегии</label>
+        </div>
+        <div id="testStrategyList" class="test-strategies disabled"></div>
+        <div class="row" style="margin-top:12px">
+          <label class="muted small">Пауза после запуска, с <input type="number" id="testInit" class="num" value="5" min="1" max="60" step="1"></label>
+          <label class="muted small">Таймаут проверки, с <input type="number" id="testTimeout" class="num" value="5" min="1" max="60" step="1"></label>
+          <label class="muted small">Параллельно <input type="number" id="testWorkers" class="num" value="8" min="1" max="64" step="1"></label>
+        </div>
+        <div class="row">
+          <input type="text" id="testHost" class="grow" placeholder="DPI: только этот хост (необязательно, иначе весь suite.v2.json)" disabled>
+          <button id="btnStartTests" class="btn primary">Запустить тесты</button>
+          <button id="btnCancelTests" class="btn danger-outline">Отменить</button>
+        </div>
+        <p class="hint">Тесты требуют прав администратора и установленной службы не должно быть. Перед началом запоминаются запущенные winws.exe и в конце восстанавливаются. Во время тестов winws.exe временно перезапускается.</p>
+        <div id="testResult"></div>
+      </div>
+      <div class="panel">
+        <div class="row">
+          <h2 style="margin:0">История тестов</h2>
+          <button id="btnRefreshReports" class="btn small ghost" style="margin-left:auto">Обновить список</button>
+          <button id="btnOpenReports" class="btn small ghost">Открыть папку</button>
+        </div>
+        <div id="reportsList" class="report-list"><span class="muted small">Отчётов пока нет.</span></div>
+      </div>
+    </section>
+
+    <!-- ОБНОВЛЕНИЯ -->
+    <section class="tab" id="tab-updates">
+      <div class="grid cards2">
+        <div class="panel">
+          <h3>Версия zapret</h3>
+          <div class="kv"><span class="muted">Установлена</span><b id="verCurrent">—</b></div>
+          <div class="kv"><span class="muted">Последняя на GitHub</span><b id="verLatest">не проверялось</b></div>
+          <div class="row" style="margin-top:12px">
+            <button id="btnCheckUpdates" class="btn">Проверить обновления</button>
+            <button id="btnDownloadUpdate" class="btn primary hidden">Скачать архив</button>
+            <button id="btnAutoUpdate" class="btn primary hidden">Установить обновление</button>
+          </div>
+          <div class="row" id="updateLinks" style="margin-top:10px"></div>
+          <div id="downloadInfo" class="hint"></div>
+          <label class="check" style="margin-top:10px"><input type="checkbox" id="autoInstallUpdates" checked> Автообновление: проверять и устанавливать новую версию при запуске</label>
+          <p class="hint">Автообновление скачивает архив, сверяет SHA-256 с GitHub, делает резервную копию заменяемых файлов, останавливает zapret, обновляет файлы и запускает его снова. Списки <code>*-user.txt</code>, настройки и ipset-состояние сохраняются. Кнопка «Скачать архив» — ручной режим без установки.</p>
+        </div>
+        <div class="panel">
+          <h3>IPSet List</h3>
+          <div class="kv"><span class="muted">Текущий режим</span><b id="updIpset">—</b></div>
+          <div class="row" style="margin-top:12px">
+            <button id="btnUpdateIpset" class="btn primary">Обновить ipset-all.txt</button>
+            <button id="btnUpdateLists" class="btn">Обновить все списки</button>
+            <button id="btnOpenUpdates" class="btn ghost small">Папка updates</button>
+          </div>
+          <p class="hint">«Обновить ipset-all.txt» скачивает список IP. «Обновить все списки» дополнительно обновляет <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code> и возвращает авто-добавленные IP.</p>
+        </div>
+        <div class="panel">
+          <h3>Hosts File</h3>
+          <div class="kv"><span class="muted">Путь</span><span id="hostsPathText" class="mono small">—</span></div>
+          <div id="hostsStatusText" class="muted" style="margin-top:8px">Проверьте hosts на наличие нужных записей.</div>
+          <div class="row" style="margin-top:12px">
+            <button id="btnCheckHosts" class="btn">Проверить hosts</button>
+            <button id="btnApplyHosts" class="btn primary hidden">Дописать блок в hosts</button>
+          </div>
+          <p class="hint">Проверяются первая и последняя строки блока из репозитория. Автоматическая запись требует прав администратора и создаёт резервную копию <code>hosts.zapretctl.bak</code>.</p>
+        </div>
+        <div class="panel">
+          <h3>Как обновиться</h3>
+          <p class="hint" style="margin-top:0">1. Нажмите «Скачать архив».<br>2. Распакуйте в новый каталог.<br>3. Закройте zapretctl и перенесите свои списки из <code>lists</code>.<br>4. Запустите новую версию из нового каталога.</p>
+          <div class="row"><button id="btnOpenRoot" class="btn small ghost">Открыть папку zapret</button><button id="btnRollbackUpdate" class="btn small danger-outline">Откатить последнее обновление</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ДИАГНОСТИКА -->
+    <section class="tab" id="tab-diagnostics">
+      <div class="panel">
+        <div class="row">
+          <h2 style="margin:0">Диагностика</h2>
+          <button id="btnSaveDiag" class="btn small ghost" style="margin-left:auto">Сохранить отчёт</button>
+          <button id="btnDiagnose" class="btn primary" style="margin-left:auto">Проверить</button>
+        </div>
+        <p class="hint">Неразрушающие проверки: службы, конфликтующие программы, системный прокси, VPN, DoH, hosts, драйвер. Ничего не удаляется и не изменяется автоматически.</p>
+        <div class="row" id="diagActions">
+          <button id="btnFixTimestamps" class="btn small">Включить TCP timestamps</button>
+          <button id="btnClearDiscord" class="btn small">Очистить кэш Discord</button>
+        </div>
+        <p class="hint">Кнопки исправлений выполняются только по нажатию и требуют прав администратора. «Очистить кэш Discord» удаляет только Cache / Code Cache / GPUCache.</p>
+        <div id="diagList" class="diag-list"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Панель фоновой задачи -->
+<div id="jobPanel" class="job-panel hidden">
+  <div class="job-head">
+    <div><span class="title" id="jobTitle">—</span> <span id="jobState" class="pill">—</span></div>
+    <div class="row">
+      <button id="btnJobCancel" class="btn danger small hidden">Отменить</button>
+      <button id="btnJobDismiss" class="btn ghost small hidden">Скрыть</button>
+      <button id="btnJobToggle" class="btn ghost small">Свернуть</button>
+    </div>
+  </div>
+  <div class="progress"><div id="jobBar"></div></div>
+  <div id="jobMessage" class="muted small">—</div>
+  <pre id="jobLogs" class="logs"></pre>
+</div>
+
+<div id="toasts"></div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <h3 id="modalTitle">—</h3>
+    <div id="modalText" class="modal-text"></div>
+    <pre id="modalPre" class="modal-pre hidden"></pre>
+    <div class="modal-actions">
+      <button id="modalCancel" class="btn ghost hidden">Отмена</button>
+      <button id="modalOk" class="btn primary">OK</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/*{{JS}}*/
+</script>
+</body>
+</html>

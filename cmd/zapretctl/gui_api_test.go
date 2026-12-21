@@ -1,0 +1,109 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"zapretctl/internal/settings"
+	"zapretctl/internal/zapret"
+)
+
+func apiTestLayout(t *testing.T) zapret.Layout {
+	t.Helper()
+	root := t.TempDir()
+	l := zapret.Layout{Root: root, Bin: filepath.Join(root, "bin"), Lists: filepath.Join(root, "lists"), Utils: filepath.Join(root, "utils")}
+	for _, d := range []string{l.Bin, l.Lists, l.Utils} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bat := "@echo off\r\nstart \"zapret: %~n0\" /min \"%BIN%winws.exe\" --wf-tcp=80,443 --wf-udp=443 --dpi-desync=multisplit --hostlist=\"%LISTS%list-general-user.txt\"\r\n"
+	if err := os.WriteFile(filepath.Join(root, "general.bat"), []byte(bat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Lists, "list-general-user.txt"), []byte("# comment\r\ndomain.example.abc\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+type apiResponse struct {
+	OK    bool            `json:"ok"`
+	Error string          `json:"error"`
+	Code  string          `json:"code"`
+	Data  json.RawMessage `json:"data"`
+}
+
+func callAPI(t *testing.T, app *guiApp, method, payload string) apiResponse {
+	t.Helper()
+	var r apiResponse
+	if err := json.Unmarshal([]byte(app.handle(method, payload)), &r); err != nil {
+		t.Fatalf("%s: ответ не JSON: %v", method, err)
+	}
+	return r
+}
+
+func TestHandleStrategiesAndSettings(t *testing.T) {
+	l := apiTestLayout(t)
+	app := newGUIApp(l)
+	r := callAPI(t, app, "strategies", "")
+	if !r.OK {
+		t.Fatalf("strategies: %s", r.Error)
+	}
+	var list []strategyInfo
+	if err := json.Unmarshal(r.Data, &list); err != nil || len(list) != 1 || list[0].Name != "general" {
+		t.Fatalf("стратегии: %+v, %v", list, err)
+	}
+	if list[0].Summary == "" {
+		t.Error("пустое описание стратегии")
+	}
+	r = callAPI(t, app, "dump", `{"name":"general"}`)
+	if !r.OK {
+		t.Fatalf("dump: %s", r.Error)
+	}
+	r = callAPI(t, app, "unknown-method", "")
+	if r.OK {
+		t.Error("неизвестный метод должен возвращать ошибку")
+	}
+	r = callAPI(t, app, "get-settings", "")
+	if !r.OK {
+		t.Fatalf("get-settings: %s", r.Error)
+	}
+	s := settings.Default()
+	s.Theme = "light"
+	s.TestWorkers = 3
+	b, _ := json.Marshal(map[string]any{"settings": s})
+	if r = callAPI(t, app, "set-settings", string(b)); !r.OK {
+		t.Fatalf("set-settings: %s", r.Error)
+	}
+	got, err := settings.Load(l)
+	if err != nil || got.Theme != "light" || got.TestWorkers != 3 {
+		t.Errorf("настройки не сохранились: %+v, %v", got, err)
+	}
+	if r = callAPI(t, app, "set-filter", `{"kind":"game","value":"tcp"}`); !r.OK {
+		t.Fatalf("set-filter: %s", r.Error)
+	}
+	tcp, udp, _ := l.GameFilter()
+	if tcp != zapret.FullPortRange || udp != zapret.NoPorts {
+		t.Errorf("Game Filter: %s/%s", tcp, udp)
+	}
+	if r = callAPI(t, app, "set-filter", `{"kind":"ipset","value":"loaded"}`); r.OK {
+		// без .backup переключение any → loaded обязано вернуть ошибку
+		t.Error("ожидалась ошибка переключения ipset без резервной копии")
+	}
+	r = callAPI(t, app, "auto-history", "")
+	if !r.OK || string(r.Data) != "null" {
+		t.Errorf("auto-history: ok=%v data=%s err=%s", r.OK, r.Data, r.Error)
+	}
+}
+
+func TestHandleLogTailEmpty(t *testing.T) {
+	l := apiTestLayout(t)
+	app := newGUIApp(l)
+	r := callAPI(t, app, "log-tail", "")
+	if !r.OK {
+		t.Fatalf("log-tail: %s", r.Error)
+	}
+}

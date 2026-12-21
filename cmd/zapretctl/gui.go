@@ -1,0 +1,163 @@
+package main
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+
+	webview2 "github.com/jchv/go-webview2"
+	"golang.org/x/sys/windows"
+
+	"zapretctl/internal/zapret"
+)
+
+//go:embed gui_assets/index.html
+var guiIndexHTML string
+
+//go:embed gui_assets/style.css
+var guiCSS string
+
+//go:embed gui_assets/app.js
+var guiJS string
+
+// guiMutex удерживается, пока открыто окно; нужен для single-instance.
+var guiMutex windows.Handle
+
+func acquireGuiMutex() bool {
+	name, err := windows.UTF16PtrFromString(`Local\zapretctl-gui`)
+	if err != nil {
+		return true
+	}
+	h, err := windows.CreateMutex(nil, false, name)
+	if err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		// Не мешаем работе, если проверка единственности недоступна.
+		return true
+	}
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		windows.CloseHandle(h)
+		return false
+	}
+	guiMutex = h
+	return true
+}
+
+// runGUI открывает окно WebView2. Вся логика общается с интерфейсом через
+// привязанную функцию zret(method, payload) -> JSON; ни HTTP-сервер, ни
+// TCP-порт не создаются.
+func runGUI(layout zapret.Layout) {
+	if !acquireGuiMutex() {
+		showMessageBox("zapretctl уже запущен.\nЗакройте уже открытое окно.")
+		return
+	}
+	dataDir := guiDataDir(layout)
+	if dataDir == "" {
+		showMessageBox("Не удалось создать каталог данных WebView2 ни в LOCALAPPDATA, ни во временной папке.")
+		return
+	}
+	w := webview2.NewWithOptions(webview2.WebViewOptions{
+		AutoFocus: true,
+		DataPath:  dataDir,
+		WindowOptions: webview2.WindowOptions{
+			Title:  "zapretctl — управление zapret",
+			Width:  1180,
+			Height: 800,
+			Center: true,
+		},
+	})
+	if w == nil {
+		showMessageBox("Не удалось запустить WebView2.\nУбедитесь, что установлен Microsoft Edge WebView2 Runtime.")
+		return
+	}
+	defer w.Destroy()
+
+	app := newGUIApp(layout)
+	setupTray(w)
+	if err := w.Bind("zret", app.handle); err != nil {
+		showMessageBox("Не удалось подключить интерфейс к Go-коду:\n" + err.Error())
+		return
+	}
+	html := strings.Replace(guiIndexHTML, "/*{{CSS}}*/", guiCSS, 1)
+	html = strings.Replace(html, "/*{{JS}}*/", guiJS, 1)
+	w.SetTitle("zapretctl — управление zapret")
+	w.SetHtml(html)
+	w.Run()
+}
+
+// relaunchElevated перезапускает это же приложение с правами администратора
+// (UAC-запрос). Возвращает управление только при ошибке запуска.
+func relaunchElevated(layout zapret.Layout) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	params := "--root " + syscall.EscapeArg(layout.Root) + " gui"
+	verb, _ := windows.UTF16PtrFromString("runas")
+	file, _ := windows.UTF16PtrFromString(exe)
+	par, _ := windows.UTF16PtrFromString(params)
+	dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
+
+	// Отпускаем mutex, иначе повышенный экземпляр решит, что приложение уже открыто.
+	if guiMutex != 0 {
+		_ = windows.CloseHandle(guiMutex)
+		guiMutex = 0
+	}
+	shell32 := windows.NewLazySystemDLL("shell32.dll")
+	proc := shell32.NewProc("ShellExecuteW")
+	ret, _, callErr := proc.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
+		uintptr(unsafe.Pointer(par)), uintptr(unsafe.Pointer(dir)), 1) // SW_SHOWNORMAL
+	if ret <= 32 {
+		// Запуск не удался — возвращаем mutex, чтобы текущее окно осталось единственным.
+		if h, e := windows.CreateMutex(nil, false, mustUTF16(`Local\zapretctl-gui`)); e == nil {
+			guiMutex = h
+		}
+		return fmt.Errorf("ShellExecuteW вернул %d: %v", ret, callErr)
+	}
+	// Старый экземпляр закрывается, чтобы не осталось двух окон.
+	time.AfterFunc(700*time.Millisecond, func() { os.Exit(0) })
+	return nil
+}
+
+func mustUTF16(s string) *uint16 {
+	p, _ := windows.UTF16PtrFromString(s)
+	return p
+}
+
+// guiDataDir выбирает первый доступный для записи каталог данных WebView2.
+// На некоторых машинах запись в LOCALAPPDATA для стороннего exe запрещена
+// политикой безопасности, поэтому есть запасные варианты.
+func guiDataDir(layout zapret.Layout) string {
+	var candidates []string
+	if v := os.Getenv("ZAPRETCTL_WEBVIEW_DATA"); v != "" {
+		candidates = append(candidates, v)
+	}
+	// Сначала пробуем папку рядом с zapret: она точно доступна на запись при
+	// портативной установке и не зависит от политик для LOCALAPPDATA.
+	candidates = append(candidates, filepath.Join(layout.Utils, "webview2"))
+	if v := os.Getenv("LOCALAPPDATA"); v != "" {
+		candidates = append(candidates, filepath.Join(v, "zapretctl", "webview2"))
+	}
+	if v := os.Getenv("APPDATA"); v != "" {
+		candidates = append(candidates, filepath.Join(v, "zapretctl", "webview2"))
+	}
+	candidates = append(candidates, filepath.Join(os.TempDir(), "zapretctl", "webview2"))
+	for _, dir := range candidates {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			return dir
+		}
+	}
+	return ""
+}
+
+func showMessageBox(text string) {
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	mb := user32.NewProc("MessageBoxW")
+	title, _ := windows.UTF16PtrFromString("zapretctl")
+	body, _ := windows.UTF16PtrFromString(text)
+	_, _, _ = mb.Call(0, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), 0x10)
+}

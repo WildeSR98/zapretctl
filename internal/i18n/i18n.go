@@ -5,7 +5,13 @@
 // библиотеки: зависимостей нет.
 package i18n
 
-import "golang.org/x/sys/windows"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/windows"
+)
 
 // Langs — языки интерфейса окна.
 var Langs = []string{"ru", "en"}
@@ -18,7 +24,7 @@ type Dictionary struct {
 }
 
 // englishText — объединение словарей по частям интерфейса.
-var englishText = merge(textUI, textJobs, textDiag)
+var englishText = merge(textUI, textJobs, textDiag, textErrors)
 
 func merge(parts ...map[string]string) map[string]string {
 	out := map[string]string{}
@@ -44,6 +50,17 @@ func T(lang, text string) string {
 	}
 	if english, ok := englishText[text]; ok {
 		return english
+	}
+	return text
+}
+
+// Tf переводит текст с подстановками: format — русский шаблон с {0}, {1}…,
+// args — значения по номерам. Так собираются строки вне страницы: подсказка
+// трея, уведомление.
+func Tf(lang, format string, args ...any) string {
+	text := T(lang, format)
+	for i, arg := range args {
+		text = strings.ReplaceAll(text, "{"+strconv.Itoa(i)+"}", fmt.Sprint(arg))
 	}
 	return text
 }

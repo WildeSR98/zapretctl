@@ -27,6 +27,7 @@ type Chromium struct {
 	webResourceRequested  *iCoreWebView2WebResourceRequestedEventHandler
 	acceleratorKeyPressed *ICoreWebView2AcceleratorKeyPressedEventHandler
 	navigationCompleted   *ICoreWebView2NavigationCompletedEventHandler
+	navigationStarting    *ICoreWebView2NavigationStartingEventHandler
 
 	environment *ICoreWebView2Environment
 
@@ -42,6 +43,11 @@ type Chromium struct {
 	WebResourceRequestedCallback func(request *ICoreWebView2WebResourceRequest, args *ICoreWebView2WebResourceRequestedEventArgs)
 	NavigationCompletedCallback  func(sender *ICoreWebView2, args *ICoreWebView2NavigationCompletedEventArgs)
 	AcceleratorKeyCallback       func(uint) bool
+	// TrustedSource reports whether the document with the given URI may call
+	// the bound functions; nil allows any document.
+	TrustedSource func(uri string) bool
+	// NavigationStartingCallback returns true to cancel the navigation.
+	NavigationStartingCallback func(uri string) bool
 }
 
 func NewChromium() *Chromium {
@@ -64,6 +70,7 @@ func NewChromium() *Chromium {
 	e.webResourceRequested = newICoreWebView2WebResourceRequestedEventHandler(e)
 	e.acceleratorKeyPressed = newICoreWebView2AcceleratorKeyPressedEventHandler(e)
 	e.navigationCompleted = newICoreWebView2NavigationCompletedEventHandler(e)
+	e.navigationStarting = newICoreWebView2NavigationStartingEventHandler(e)
 	e.permissions = make(map[CoreWebView2PermissionKind]CoreWebView2PermissionState)
 
 	return e
@@ -198,6 +205,11 @@ func (e *Chromium) CreateCoreWebView2ControllerCompleted(res uintptr, controller
 	_, _, _ = e.webview.vtbl.AddRef.Call(
 		uintptr(unsafe.Pointer(e.webview)),
 	)
+	_, _, _ = e.webview.vtbl.AddNavigationStarting.Call(
+		uintptr(unsafe.Pointer(e.webview)),
+		uintptr(unsafe.Pointer(e.navigationStarting)),
+		uintptr(unsafe.Pointer(&token)),
+	)
 	_, _, _ = e.webview.vtbl.AddWebMessageReceived.Call(
 		uintptr(unsafe.Pointer(e.webview)),
 		uintptr(unsafe.Pointer(e.webMessageReceived)),
@@ -236,6 +248,10 @@ func (e *Chromium) MessageReceived(sender *ICoreWebView2, args *iCoreWebView2Web
 		uintptr(unsafe.Pointer(args)),
 		uintptr(unsafe.Pointer(&message)),
 	)
+	if !e.trusted(args) {
+		windows.CoTaskMemFree(unsafe.Pointer(message))
+		return 0
+	}
 	if e.MessageCallback != nil {
 		e.MessageCallback(w32.Utf16PtrToString(message))
 	}
@@ -244,6 +260,44 @@ func (e *Chromium) MessageReceived(sender *ICoreWebView2, args *iCoreWebView2Web
 		uintptr(unsafe.Pointer(message)),
 	)
 	windows.CoTaskMemFree(unsafe.Pointer(message))
+	return 0
+}
+
+// trusted reports whether the message comes from a document allowed by
+// TrustedSource. A message without a source is not trusted.
+func (e *Chromium) trusted(args *iCoreWebView2WebMessageReceivedEventArgs) bool {
+	if e.TrustedSource == nil {
+		return true
+	}
+	var source *uint16
+	if _, _, _ = args.vtbl.GetSource.Call(
+		uintptr(unsafe.Pointer(args)),
+		uintptr(unsafe.Pointer(&source)),
+	); source == nil {
+		return false
+	}
+	allowed := e.TrustedSource(w32.Utf16PtrToString(source))
+	windows.CoTaskMemFree(unsafe.Pointer(source))
+	return allowed
+}
+
+func (e *Chromium) NavigationStarting(sender *ICoreWebView2, args *ICoreWebView2NavigationStartingEventArgs) uintptr {
+	if e.NavigationStartingCallback == nil {
+		return 0
+	}
+	var uri *uint16
+	_, _, _ = args.vtbl.GetUri.Call(
+		uintptr(unsafe.Pointer(args)),
+		uintptr(unsafe.Pointer(&uri)),
+	)
+	if uri == nil {
+		return 0
+	}
+	cancel := e.NavigationStartingCallback(w32.Utf16PtrToString(uri))
+	windows.CoTaskMemFree(unsafe.Pointer(uri))
+	if cancel {
+		args.Cancel()
+	}
 	return 0
 }
 

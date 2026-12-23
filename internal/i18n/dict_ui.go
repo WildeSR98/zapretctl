@@ -2,25 +2,40 @@ package i18n
 
 // englishHTML — элементы разметки с <b>, <code> и т.п.: ключи data-i18n.
 var englishHTML = map[string]string{
-	"gf.hint":        `Extends the bypass to the port ranges below (default 1024–65535; you can set your own, for example <code>1024-1934,1936-65535</code>). Applied after restarting zapret.`,
-	"autocheck.hint": `When enabled, <b>running from the console</b> (<code>run</code>) softly checks GitHub for a new version.`,
-	"sites.hint":     `Enter addresses (one per line or comma-separated). If a site fails to load, its domain is added to <code>lists\list-general-user.txt</code>, and its IP addresses to <code>lists\ipset-all.txt</code> and <code>lists\ipset-auto-user.txt</code>. Existing entries and exclusions are left alone.`,
-	"sites.how":      `An HTTPS request is made first. If the connection fails, the domain goes into the user hostlist (zapret rules start applying the bypass to this SNI), and the IPs resolved through DNS go into the ipset. <code>ipset-auto-user.txt</code> holds only auto-added IPs so that <code>update-ipset</code> and “Update all lists” do not lose them.`,
-	"upd.auto.hint":  `Auto-update downloads the archive, verifies SHA-256 against GitHub, backs up the files to be replaced, stops zapret, updates the files and starts it again. The <code>*-user.txt</code> lists, settings and ipset state are preserved. The “Download archive” button is the manual mode without installation.`,
-	"upd.ipset.hint": `“Update ipset-all.txt” downloads the IP list. “Update all lists” additionally updates <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code>. Lists are merged, not replaced: your own entries and auto-added IPs are preserved.`,
-	"upd.hosts.hint": `The repository block is merged between the zapretctl markers: manually added entries are preserved, entries removed upstream go away. Automatic writing requires administrator rights and creates a backup <code>hosts.zapretctl.bak</code>.`,
-	"upd.how":        `1. Click “Download archive”.<br>2. Unpack it into a new folder.<br>3. Close zapretctl and move your lists from <code>lists</code>.<br>4. Start the new version from the new folder.`,
-	"upd.app.hint":   `zapretctl checks its releases when the window starts and every 6 hours; when a new version is found, it updates the files and restarts the window. The service and the engine are not restarted — the new version takes effect for them on the next start. The previous version is kept in <code>utils\backups\zapretctl</code>.`,
-	"welcome.hint":   `<b>Windows service</b> enables the bypass at sign-in and runs permanently — the zapretctl window then serves as a control panel. <b>Without the service</b> the engine is started manually and runs until stopped or the PC restarts. Not sure which strategy works with your provider — run the tests (all strategies, several minutes).`,
-	"ytws.hint":      `The default mode is <code>ws-disorder</code>. Applied after restarting zapret.`,
-	"fakes.hint":     `Strategies substitute <code>bin\ACTIVE_DISCORD_UDP.bin</code> and <code>bin\ACTIVE_GAME_UDP.bin</code>. Here you can see which template matches them by SHA-256 and replace them with another template. Applied after restarting zapret.`,
-	"tests.hint":     `Tests require administrator rights and no installed service. Running winws.exe instances are remembered before the start and restored at the end. During the tests winws.exe is temporarily restarted.`,
-	"setup.have":     `Distribution already unpacked? Put <code>zapretctl.exe</code> and <code>zapretctl-gui.exe</code> into its folder and start again.`,
+	"autostart.hint":    `Autostart is written to the Run key of the current user and does not require administrator rights. The tray icon shows the state of zapret, and while the window is minimized a notification reports finished tasks.`,
+	"tests-banner.hint": `The strategy that worked before may have stopped working. <b>Run the tests</b> and apply the best one if needed.`,
+	"gf.hint":           `Extends the bypass to the port ranges below (default 1024–65535; you can set your own, for example <code>1024-1934,1936-65535</code>). Applied after restarting zapret.`,
+	"autocheck.hint":    `When enabled, <b>running from the console</b> (<code>run</code>) softly checks GitHub for a new version.`,
+	"sites.hint":        `Enter addresses (one per line or comma-separated). If a site fails to load, its domain is added to <code>lists\list-general-user.txt</code>, and its IP addresses to <code>lists\ipset-all.txt</code> and <code>lists\ipset-auto-user.txt</code>. Existing entries and exclusions are left alone.`,
+	"sites.how":         `An HTTPS request is made first. If the connection fails, the domain goes into the user hostlist (zapret rules start applying the bypass to this SNI), and the IPs resolved through DNS go into the ipset. <code>ipset-auto-user.txt</code> holds only auto-added IPs so that <code>update-ipset</code> and “Update all lists” do not lose them.`,
+	"upd.auto.hint":     `Auto-update downloads the archive, verifies SHA-256 against GitHub, backs up the files to be replaced, stops zapret, updates the files and starts it again. The <code>*-user.txt</code> lists, settings and ipset state are preserved. The “Download archive” button is the manual mode without installation.`,
+	"upd.ipset.hint":    `“Update ipset-all.txt” downloads the IP list. “Update all lists” additionally updates <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code>. Lists are merged, not replaced: your own entries and auto-added IPs are preserved.`,
+	"upd.hosts.hint":    `The repository block is merged between the zapretctl markers: manually added entries are preserved, entries removed upstream go away. Automatic writing requires administrator rights and creates a backup <code>hosts.zapretctl.bak</code>.`,
+	"upd.how":           `1. Click “Download archive”.<br>2. Unpack it into a new folder.<br>3. Close zapretctl and move your lists from <code>lists</code>.<br>4. Start the new version from the new folder.`,
+	"upd.app.hint":      `zapretctl checks its releases when the window starts and every 6 hours; when a new version is found, it updates the files and restarts the window. The service and the engine are not restarted — the new version takes effect for them on the next start. The previous version is kept in <code>utils\backups\zapretctl</code>.`,
+	"welcome.hint":      `<b>Windows service</b> enables the bypass at sign-in and runs permanently — the zapretctl window then serves as a control panel. <b>Without the service</b> the engine is started manually and runs until stopped or the PC restarts. Not sure which strategy works with your provider — run the tests (all strategies, several minutes).`,
+	"ytws.hint":         `The default mode is <code>ws-disorder</code>. Applied after restarting zapret.`,
+	"fakes.hint":        `Strategies substitute <code>bin\ACTIVE_DISCORD_UDP.bin</code> and <code>bin\ACTIVE_GAME_UDP.bin</code>. Here you can see which template matches them by SHA-256 and replace them with another template. Applied after restarting zapret.`,
+	"tests.hint":        `Tests require administrator rights and no installed service. Running winws.exe instances are remembered before the start and restored at the end. During the tests winws.exe is temporarily restarted.`,
+	"setup.have":        `Distribution already unpacked? Put <code>zapretctl.exe</code> and <code>zapretctl-gui.exe</code> into its folder and start again.`,
 }
 
 // textUI — тексты разметки окна (index.html) и скрипта (app.js). Записи
 // с {0}, {1}… — строки с подстановками.
 var textUI = map[string]string{
+	// окно zapretctl: автозапуск, трей, плашка после обновления
+	`Окно zapretctl`:                                       `zapretctl window`,
+	`Запускать вместе с Windows`:                           `Start with Windows`,
+	`запускать свёрнутым в трей`:                           `start minimized to tray`,
+	`Окно zapretctl будет открываться при входе в Windows`: `The zapretctl window will open when you sign in to Windows`,
+	`Автозапуск окна zapretctl выключен`:                   `Autostart of the zapretctl window is turned off`,
+	`Дистрибутив обновлён`:                                 `Distribution updated`,
+	`Больше не напоминать`:                                 `Don't remind me again`,
+	`zapretctl — {0}`:                                      `zapretctl — {0}`,
+	`служба zapret работает`:                               `zapret service is running`,
+	`движок запущен вручную`:                               `engine started manually`,
+	`служба zapret не работает`:                            `zapret service is not running`,
+	`zapret не запущен`:                                    `zapret is not running`,
 	// sidebar, common
 	`Главная`:                     `Home`,
 	`Стратегии`:                   `Strategies`,

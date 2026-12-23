@@ -64,6 +64,9 @@ type WindowOptions struct {
 	Height uint
 	IconId uint
 	Center bool
+	// Hidden creates the window without showing it; show it later with a
+	// ShowWindow call on the window handle.
+	Hidden bool
 }
 
 type WebViewOptions struct {
@@ -77,6 +80,12 @@ type WebViewOptions struct {
 	// AutoFocus will try to keep the WebView2 widget focused when the window
 	// is focused.
 	AutoFocus bool
+
+	// TrustedSource reports whether the document with the given URI may call
+	// the bound functions (Bind) and receive bridge messages. nil allows any
+	// document. Navigations to a document the function rejects are cancelled,
+	// so the webview never leaves the trusted page.
+	TrustedSource func(uri string) bool
 
 	// WindowOptions customizes the window that is created to embed the
 	// WebView2 widget.
@@ -102,6 +111,10 @@ func NewWithOptions(options WebViewOptions) WebView {
 	chromium := edge.NewChromium()
 	chromium.MessageCallback = w.msgcb
 	chromium.DataPath = options.DataPath
+	chromium.TrustedSource = options.TrustedSource
+	chromium.NavigationStartingCallback = func(uri string) bool {
+		return options.TrustedSource != nil && !options.TrustedSource(uri)
+	}
 	chromium.SetPermission(edge.CoreWebView2PermissionKindClipboardRead, edge.CoreWebView2PermissionStateAllow)
 
 	w.browser = chromium
@@ -333,9 +346,11 @@ func (w *webview) CreateWithOptions(opts WindowOptions) bool {
 	)
 	setWindowContext(w.hwnd, w)
 
-	_, _, _ = w32.User32ShowWindow.Call(w.hwnd, w32.SWShow)
-	_, _, _ = w32.User32UpdateWindow.Call(w.hwnd)
-	_, _, _ = w32.User32SetFocus.Call(w.hwnd)
+	if !opts.Hidden {
+		_, _, _ = w32.User32ShowWindow.Call(w.hwnd, w32.SWShow)
+		_, _, _ = w32.User32UpdateWindow.Call(w.hwnd)
+		_, _, _ = w32.User32SetFocus.Call(w.hwnd)
+	}
 
 	if !w.browser.Embed(w.hwnd) {
 		return false

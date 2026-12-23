@@ -163,6 +163,9 @@ func Run(layout zapret.Layout) []Check {
 	} else {
 		add("conflicts", "Другие обходы", "ok", "GoodbyeDPI/discordfix_zapret/winws1/winws2 не найдены", "")
 	}
+	if layout.Utils != "" {
+		out = append(out, EngineLogChecks(layout)...)
+	}
 	return out
 }
 

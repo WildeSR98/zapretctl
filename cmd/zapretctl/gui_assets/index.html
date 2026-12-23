@@ -2,6 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<!-- Скрипты — только с nonce от zapretctl; ничего другого страница не грузит. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{CSP_NONCE}}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <title>zapretctl — управление zapret</title>
 <style>
@@ -99,6 +101,16 @@
         </div>
       </div>
 
+      <!-- Плашка после обновления дистрибутива: держится, пока не пройдены тесты. -->
+      <div class="panel welcome hidden" id="testsBanner">
+        <h2>Дистрибутив обновлён</h2>
+        <p class="hint" data-i18n="tests-banner.hint" style="margin-top:0">Стратегия, которая работала раньше, могла перестать работать. <b>Прогоните тесты</b> и при необходимости примените лучшую.</p>
+        <div class="row">
+          <button id="btnBannerTests" class="btn primary">Прогнать тесты</button>
+          <button id="btnBannerDismiss" class="btn ghost">Больше не напоминать</button>
+        </div>
+      </div>
+
       <div class="panel" style="margin-top:14px">
         <h2>Запуск стратегии</h2>
         <div class="row">
@@ -164,6 +176,15 @@
         <p class="hint">Установка пересоздаёт службу «zapret» и запускает её: служба работает через zapretctl и пишет вывод движка в лог. Удаление останавливает и убирает службу. Действия требуют прав администратора; WinDivert не удаляется.</p>
         <div id="serviceStrategy" class="small" style="margin-top:8px"></div>
         <div id="serviceCmd" class="muted small mono" style="margin-top:8px;word-break:break-all"></div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <h2>Окно zapretctl</h2>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="autoStart"> Запускать вместе с Windows</label>
+          <label class="check"><input type="checkbox" id="startHidden"> запускать свёрнутым в трей</label>
+        </div>
+        <p class="hint" data-i18n="autostart.hint">Автозапуск записывается в раздел Run текущего пользователя и не требует прав администратора. Значок в трее показывает состояние zapret, а когда окно свёрнуто, о законченных задачах сообщает уведомление.</p>
       </div>
     </section>
 

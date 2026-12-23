@@ -2,6 +2,24 @@ package i18n
 
 // textDiag — названия, пояснения и сообщения исправлений диагностики.
 var textDiag = map[string]string{
+	// лог движка (diag.EngineLogChecks)
+	`Лог движка`: `Engine log`,
+	`в utils\logs нет логов — zapret через zapretctl ещё не запускался`:                                                                           `no logs in utils\logs — zapret has not been started through zapretctl yet`,
+	`в bin не хватает файлов движка (WinDivert.dll, cygwin1.dll) — распакуйте дистрибутив заново — в логе: {0}`:                                   `bin is missing engine files (WinDivert.dll, cygwin1.dll) — unpack the distribution again — in the log: {0}`,
+	`движку отказано в доступе — запустите zapretctl от имени администратора — в логе: {0}`:                                                       `the engine was denied access — run zapretctl as administrator — in the log: {0}`,
+	`WinDivert не открылся — проверьте, что в bin лежат WinDivert64.sys и WinDivert.dll одной версии и антивирус не удалил драйвер — в логе: {0}`: `WinDivert did not open — make sure bin has WinDivert64.sys and WinDivert.dll of the same version and the antivirus has not removed the driver — in the log: {0}`,
+	`движок не понимает аргументы стратегии — general*.bat и движок от разных версий, обновите дистрибутив целиком — в логе: {0}`:                 `the engine does not understand the strategy arguments — general*.bat and the engine are from different versions, update the whole distribution — in the log: {0}`,
+	`неверное значение параметра стратегии — проверьте general*.bat и диапазоны портов Game Filter — в логе: {0}`:                                 `invalid strategy parameter value — check general*.bat and the Game Filter port ranges — in the log: {0}`,
+	`нет файла списка доменов — обновите списки — в логе: {0}`:                                                                                    `domain list file is missing — update the lists — in the log: {0}`,
+	`нет файла списка IP-адресов — обновите списки — в логе: {0}`:                                                                                 `IP address list file is missing — update the lists — in the log: {0}`,
+	`движок не нашёл файл — обычно это lua-скрипт; папка lua неполная, обновите дистрибутив — в логе: {0}`:                                        `the engine did not find a file — usually a lua script; the lua folder is incomplete, update the distribution — in the log: {0}`,
+	`в lua-скриптах нет функции, которую просит стратегия — lua и general*.bat от разных версий, обновите дистрибутив — в логе: {0}`:              `the lua scripts lack the function the strategy asks for — lua and general*.bat are from different versions, update the distribution — in the log: {0}`,
+	`движок запустился, перехват работает`:                                                                                                        `the engine started, interception is working`,
+	`лог пуст — движок не успел ничего вывести`:                                                                                                   `the log is empty — the engine did not manage to output anything`,
+	`движок не дошёл до перехвата — последняя строка лога: {0}`:                                                                                   `the engine did not reach interception — last log line: {0}`,
+	`лог: {0}`: `log: {0}`,
+	`в ошибке движка есть кириллица — возможно, файл не открылся из-за такого пути; перенесите дистрибутив в папку без кириллицы`: `there is Cyrillic in the engine error — the file may have failed to open because of such a path; move the distribution to a folder without Cyrillic`,
+	`в выводе netsh нет параметра timestamps`:                                    `the netsh output has no timestamps parameter`,
 	`Права администратора`:                                                       `Administrator rights`,
 	`процесс запущен с повышенными правами`:                                      `the process is running with elevated rights`,
 	`без администратора недоступны установка службы, тесты и изменение hosts`:    `without administrator rights the service install, tests and hosts changes are unavailable`,

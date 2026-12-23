@@ -85,7 +85,7 @@ func TestGUIPageI18NScript(t *testing.T) {
 	if start < 0 {
 		t.Fatal("в странице нет скрипта со словарём")
 	}
-	open := strings.LastIndex(html[:start], "<script>")
+	open := strings.LastIndex(html[:start], "<script")
 	if open < 0 || strings.Contains(html[open:start], "</script>") {
 		t.Fatal("словарь объявлен вне <script>")
 	}
@@ -218,6 +218,7 @@ func sortedKeys(m map[string]string) []string {
 // пользователю (сохранённый отчёт диагностики).
 var i18nNotUI = []string{
 	"Диагностика zapretctl —",
+	"· лог:", // разделитель « · » частей результата, переводить нечего
 	"укажите ИМЯ... или -all; список: zapretctl list",
 }
 
@@ -255,23 +256,20 @@ func dictionaryKeys() string {
 
 // TestI18nCoversGo: каждая русская фраза строк Go-кода, попадающая в окно,
 // есть в словаре — окно получает её от zapretctl (статусы, журналы задач,
-// ошибки) и переводит текст целиком.
+// ошибки) и переводит текст целиком. Проверяются команды пакета и все
+// внутренние пакеты: их сообщения попадают в журналы задач.
 func TestI18nCoversGo(t *testing.T) {
 	keys := dictionaryKeys()
 	for _, dir := range []string{".", filepath.Join("..", "..", "internal")} {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || i18nCLIFiles[name] {
-				continue
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			name := d.Name()
+			if err != nil || d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || i18nCLIFiles[name] {
+				return err
 			}
 			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+			file, err := parser.ParseFile(fset, path, nil, 0)
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
 			flagsets := flagSetNames(file)
 			var parents []ast.Node
@@ -287,13 +285,17 @@ func TestI18nCoversGo(t *testing.T) {
 					}
 					for _, part := range uncoveredRussian(reGoVerb.ReplaceAllString(value, "\x00"), keys) {
 						if !slices.Contains(i18nNotUI, part) {
-							t.Errorf("%s:%d: в словаре нет фразы %q", name, fset.Position(lit.Pos()).Line, part)
+							t.Errorf("%s:%d: в словаре нет фразы %q", path, fset.Position(lit.Pos()).Line, part)
 						}
 					}
 				}
 				parents = append(parents, n)
 				return true
 			})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

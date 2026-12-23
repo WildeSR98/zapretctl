@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,13 +58,14 @@ func acquireGuiMutex() bool {
 // привязанную функцию zret(method, payload) -> JSON; ни HTTP-сервер, ни
 // TCP-порт не создаются.
 func runGUI(layout zapret.Layout) {
-	// Язык окна: из настроек, до первой настройки — язык интерфейса Windows.
-	lang := settings.Default().Lang
+	// Настройки окна: язык — из них, до первой настройки — язык Windows.
+	cfg := settings.Default()
 	if layout.Root != "" {
 		if s, err := settings.Load(layout); err == nil {
-			lang = s.Lang
+			cfg = s
 		}
 	}
+	lang := cfg.Lang
 	if !acquireGuiMutex() {
 		showMessageBox(i18n.T(lang, "zapretctl уже запущен.\nЗакройте уже открытое окно."))
 		return
@@ -73,9 +76,14 @@ func runGUI(layout zapret.Layout) {
 		showMessageBox(i18n.T(lang, "Не удалось создать каталог данных WebView2 ни в LOCALAPPDATA, ни во временной папке."))
 		return
 	}
+	// Окно, которое стартует свёрнутым в трей, не показывается вовсе — иначе
+	// оно мигнуло бы перед сворачиванием.
+	startHidden := cfg.StartHidden
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		AutoFocus: true,
 		DataPath:  dataDir,
+		// Мост на Go открыт только странице zapretctl; CSP — в ней самой.
+		TrustedSource: trustedPageSource,
 		WindowOptions: webview2.WindowOptions{
 			Title:  title,
 			Width:  1180,
@@ -84,6 +92,7 @@ func runGUI(layout zapret.Layout) {
 			// 1 — идентификатор иконки в ресурсах exe (cmd/zapretctl/winres);
 			// в сборке без ресурсов остаётся системная иконка.
 			IconId: 1,
+			Hidden: startHidden,
 		},
 	})
 	if w == nil {
@@ -91,9 +100,19 @@ func runGUI(layout zapret.Layout) {
 		return
 	}
 	defer w.Destroy()
+	if startHidden {
+		// Скрытое окно возвращает только трей: не поднялся — показать окно.
+		windowHidden.Store(true)
+		time.AfterFunc(5*time.Second, func() {
+			if !trayOK.Load() {
+				showMainWindow()
+			}
+		})
+	}
 
 	app := newGUIApp(layout)
 	setupTray(w, lang)
+	go trayStateLoop(layout)
 	// Файлы *.old.exe остаются от самообновления, пока их кто-то выполняет.
 	appupdate.CleanOld()
 	// Без дистрибутива окно показывает первую настройку: обновлять ещё нечего.
@@ -110,10 +129,25 @@ func runGUI(layout zapret.Layout) {
 }
 
 // guiPageHTML собирает страницу окна: разметка + стили + скрипт + словарь.
+// Скриптам выдаётся одноразовый nonce: CSP не даст исполниться ничему, кроме
+// скриптов zapretctl, даже если чужой текст попадёт в разметку.
 func guiPageHTML() string {
 	html := strings.Replace(guiIndexHTML, "/*{{CSS}}*/", guiCSS, 1)
 	html = strings.Replace(html, "/*{{JS}}*/", guiJS, 1)
-	return strings.Replace(html, "/*{{I18N}}*/", guiI18nJSON, 1)
+	html = strings.Replace(html, "/*{{I18N}}*/", guiI18nJSON, 1)
+	nonce := make([]byte, 16)
+	rand.Read(nonce)
+	token := hex.EncodeToString(nonce)
+	html = strings.ReplaceAll(html, "{{CSP_NONCE}}", token)
+	return strings.ReplaceAll(html, "<script>", `<script nonce="`+token+`">`)
+}
+
+// trustedPageSource — окно показывает один документ, загруженный самим
+// zapretctl через SetHtml. WebView2 открывает его как data:-адрес, а мост
+// затем вызывается из документа about:blank. Другие адреса — ссылка,
+// перетащенный в окно файл — не загружаются, и их сообщения мосту не доходят.
+func trustedPageSource(uri string) bool {
+	return uri == "about:blank" || strings.HasPrefix(uri, "data:text/html")
 }
 
 // guiI18nJSON — английский словарь интерфейса для страницы (internal/i18n).
@@ -190,18 +224,30 @@ func relaunch(exe string, args []string) error {
 // relaunchGUI запускает новый экземпляр окна после самообновления — файлы
 // программы уже заменены.
 func relaunchGUI(layout zapret.Layout) error {
-	exe, err := os.Executable()
+	exe, args, err := guiLaunch(layout.Root)
 	if err != nil {
 		return err
 	}
-	args := []string{"--root", layout.Root}
-	guiExe := filepath.Join(filepath.Dir(exe), "zapretctl-gui.exe")
-	if _, err := os.Stat(guiExe); err == nil {
-		exe = guiExe // GUI-сборка без команды открывает окно
-	} else {
-		args = append(args, "gui")
-	}
 	return relaunch(exe, args)
+}
+
+// guiLaunch — exe и аргументы, которыми открывается окно дистрибутива root:
+// GUI-сборка без команды, рядом с консольной — она сама.
+func guiLaunch(root string) (exe string, args []string, err error) {
+	exe, err = os.Executable()
+	if err != nil {
+		return "", nil, err
+	}
+	args = []string{"--root", root}
+	if guiExe := filepath.Join(filepath.Dir(exe), "zapretctl-gui.exe"); fileExists(guiExe) {
+		return guiExe, args, nil
+	}
+	return exe, append(args, "gui"), nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // guiDataDir выбирает первый доступный для записи каталог данных WebView2.

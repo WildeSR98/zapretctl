@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"zapretctl/internal/appupdate"
+	"zapretctl/internal/autostart"
 	"zapretctl/internal/diag"
 	"zapretctl/internal/fakes"
 	"zapretctl/internal/selfupdate"
@@ -58,6 +59,8 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
                                 заготовку ИМЯ (имя или номер) активной
   auto-update-check [on|off|toggle]
                                 показать или переключить авто-проверку обновлений
+  autostart [on|off]            запуск zapretctl при входе в Windows (HKCU\...\Run, без прав
+                                администратора): показать или включить/выключить
   update-ipset                  скачать lists\ipset-all.txt из репозитория Flowseal
   update-lists                  обновить ipset и hostlist/исключения из репозитория
   update-hosts [-apply]         проверить hosts; -apply — заменить блок между маркерами zapretctl
@@ -222,6 +225,8 @@ func main() {
 		err = cmdFakes(layout, rest)
 	case "auto-update-check":
 		err = cmdAutoUpdateCheck(layout, rest)
+	case "autostart":
+		err = cmdAutostart(layout, rest)
 	case "update-ipset":
 		err = cmdUpdateIpset(layout)
 	case "update-lists":
@@ -633,6 +638,37 @@ func onOff(v bool) string {
 		return "enabled"
 	}
 	return "disabled"
+}
+
+// cmdAutostart показывает, включён ли запуск окна zapretctl при входе в
+// Windows, или включает/выключает его — раздел Run текущего пользователя.
+func cmdAutostart(l zapret.Layout, rest []string) error {
+	on, err := autostart.Enabled()
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		if len(rest) != 1 {
+			return errors.New("использование: zapretctl autostart [on|off]")
+		}
+		switch strings.ToLower(rest[0]) {
+		case "on", "enable", "enabled":
+			on = true
+		case "off", "disable", "disabled":
+			on = false
+		default:
+			return fmt.Errorf("неизвестное значение %q (допустимо: on, off)", rest[0])
+		}
+		exe, args, err := guiLaunch(l.Root)
+		if err != nil {
+			return err
+		}
+		if err := autostart.Set(on, autostart.Command(exe, args...)); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Автозапуск zapretctl: %s\n", onOff(on))
+	return nil
 }
 
 func cmdUpdateIpset(l zapret.Layout) error {

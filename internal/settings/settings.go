@@ -27,6 +27,8 @@ type Settings struct {
 	TestWorkers        int     `json:"testWorkers"`
 	SiteTimeout        float64 `json:"siteTimeout"`
 	SiteAdd            bool    `json:"siteAdd"`
+	StartHidden        bool    `json:"startHidden"`      // окно стартует свёрнутым в трей
+	TestsRecommended   bool    `json:"testsRecommended"` // после обновления предложить тесты
 }
 
 func Default() Settings {

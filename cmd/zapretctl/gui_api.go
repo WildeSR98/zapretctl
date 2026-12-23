@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"zapretctl/internal/appupdate"
+	"zapretctl/internal/autostart"
 	"zapretctl/internal/diag"
 	"zapretctl/internal/fakes"
 	"zapretctl/internal/i18n"
@@ -185,6 +186,7 @@ func (a *guiApp) startJob(kind, title string, fn func(ctx context.Context, j *gu
 		defer cancel()
 		res, err := fn(ctx, j)
 		j.finish(err, res)
+		notifyJobFinished(j)
 	}()
 	return map[string]any{"jobId": j.ID}, nil
 }
@@ -297,6 +299,10 @@ func (a *guiApp) handle(method, payload string) string {
 		}
 		hideMainWindow()
 		data = map[string]any{}
+	case "set-autostart":
+		if err = setAutostart(a.layout, req.Enable); err == nil {
+			data = map[string]any{"autostart": req.Enable}
+		}
 	case "set-filter":
 		data, err = a.setFilter(req)
 	case "action":
@@ -341,6 +347,7 @@ type guiReq struct {
 	Timeout     float64 `json:"timeout"`
 	Workers     int     `json:"workers"`
 	Value       string  `json:"value"`
+	Enable      bool    `json:"enable"` // включён/выключен автозапуск окна
 	Kind        string  `json:"kind"`
 	Which       string  `json:"which"`
 	Report      string  `json:"report"`
@@ -409,6 +416,7 @@ func (a *guiApp) status() (any, error) {
 		binaryPath = winservice.BinaryPath(winservice.Name)
 	}
 	cfg, _ := settings.Load(l)
+	autoStart, _ := autostart.Enabled()
 	svcErr := func(e error) string {
 		if e == nil {
 			return ""
@@ -434,6 +442,7 @@ func (a *guiApp) status() (any, error) {
 			"windivert": map[string]any{"installed": dInstalled, "state": dState, "error": svcErr(dErr)},
 		},
 		"settings":     cfg,
+		"autostart":    autoStart,
 		"job":          a.jobSnapshot(),
 		"versionCheck": lastVC,
 		"lastDiag":     lastDiag,
@@ -1066,6 +1075,7 @@ func (a *guiApp) action(req guiReq) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			recommendTests(a.layout, false) // тесты пройдены — рекомендация снята
 			j.setMessage("Тесты завершены")
 			return out, nil
 		})
@@ -1261,9 +1271,38 @@ func (a *guiApp) autoUpdateAction() (any, error) {
 			CheckedAt: time.Now().Format("15:04:05"),
 		}
 		a.mu.Unlock()
+		// После обновления дистрибутива прежняя стратегия могла перестать
+		// работать; если версия не изменилась, рекомендовать нечего.
+		if !res.AlreadyLatest {
+			recommendTests(a.layout, true)
+		}
 		j.setMessage(res.Message)
 		return res, nil
 	})
+}
+
+// setAutostart включает или выключает запуск окна при входе в Windows.
+func setAutostart(l zapret.Layout, enable bool) error {
+	if !enable {
+		return autostart.Set(false, "")
+	}
+	exe, args, err := guiLaunch(l.Root)
+	if err != nil {
+		return err
+	}
+	return autostart.Set(true, autostart.Command(exe, args...))
+}
+
+// recommendTests помечает, что дистрибутив обновился и стратегии стоит
+// проверить тестами. Плашка на главной вкладке держится, пока тесты не
+// пройдены или её не скрыли.
+func recommendTests(l zapret.Layout, on bool) {
+	cfg, err := settings.Load(l)
+	if err != nil || cfg.TestsRecommended == on {
+		return
+	}
+	cfg.TestsRecommended = on
+	_ = settings.Save(l, cfg)
 }
 
 // selfUpdateLoop следит за релизами самого zapretctl: при запуске окна и раз

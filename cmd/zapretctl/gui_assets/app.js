@@ -206,6 +206,10 @@ function currentUISettings() {
     testWorkers: parseInt($("testWorkers").value, 10) || 8,
     siteTimeout: parseFloat($("siteTimeout").value) || 10,
     siteAdd: $("siteAdd").checked,
+    startHidden: $("startHidden").checked,
+    // Плашку «прогоните тесты» ставит zapretctl после обновления; страница
+    // лишь передаёт её решение — тесты пройдены или пользователь скрыл.
+    testsRecommended: !!base.testsRecommended,
   };
 }
 
@@ -240,6 +244,8 @@ function applySettings(s) {
   $("testWorkers").value = s.testWorkers;
   $("siteTimeout").value = s.siteTimeout;
   $("siteAdd").checked = !!s.siteAdd;
+  $("startHidden").checked = !!s.startHidden;
+  $("testsBanner").classList.toggle("hidden", !s.testsRecommended);
   if (s.strategy && state.strategies.some((x) => x.name === s.strategy) && s.strategy !== state.selected) {
     state.selected = s.strategy;
     $("mainStrategy").value = s.strategy;
@@ -381,6 +387,8 @@ function applyStatus(st) {
     badge.className = "badge warn";
     $("btnElevate").classList.remove("hidden");
   }
+  // Автозапуск живёт в реестре, а не в настройках: состояние берётся из статуса.
+  $("autoStart").checked = !!st.autostart;
 
   // Первый запуск: дистрибутива нет, показываем только установку.
   document.body.classList.toggle("setup-mode", !!st.setup);
@@ -1102,6 +1110,23 @@ function wireEvents() {
     if (!payload) return;
     switchTab("tests");
     startAction(payload);
+  });
+  $("btnBannerTests").addEventListener("click", () => $("btnWelcomeTests").click());
+  $("btnBannerDismiss").addEventListener("click", () => {
+    state.settings.testsRecommended = false;
+    $("testsBanner").classList.add("hidden");
+    persistSettings();
+  });
+  $("startHidden").addEventListener("change", persistSettings);
+  $("autoStart").addEventListener("change", async (ev) => {
+    const on = ev.target.checked;
+    try {
+      await api("set-autostart", { enable: on });
+      toast(on ? "Окно zapretctl будет открываться при входе в Windows" : "Автозапуск окна zapretctl выключен", "ok");
+    } catch (e) {
+      ev.target.checked = !on;
+      handleError(e);
+    }
   });
   $("btnElevate").addEventListener("click", async () => {
     try { await api("elevate"); toast("Запускаю от имени администратора…", "ok"); }

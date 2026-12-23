@@ -91,7 +91,7 @@ go build -tags gui -ldflags "-H=windowsgui -s -w" -o zapretctl-gui.exe .\cmd\zap
 сборкой выполните в `cmd\zapretctl`:
 
 ```powershell
-go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.3.1 --file-version 0.3.1.0
+go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.4.0 --file-version 0.4.0.0
 ```
 
 Версия zapretctl лежит в `cmd/zapretctl/version.go` (`appVersion`), её

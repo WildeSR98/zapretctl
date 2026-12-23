@@ -98,7 +98,7 @@ added by `go-winres` (`cmd/zapretctl/winres/`). To build as in the release,
 run in `cmd\zapretctl` before building:
 
 ```powershell
-go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.3.1 --file-version 0.3.1.0
+go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.4.0 --file-version 0.4.0.0
 ```
 
 The zapretctl version lives in `cmd/zapretctl/version.go` (`appVersion`); it

@@ -60,6 +60,7 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .badge.warn { background: rgba(255, 200, 87, .12); color: var(--warn); }
 .badge.fail { background: rgba(255, 107, 107, .12); color: var(--fail); }
 .side-footer .btn { width: 100%; }
+.side-footer select { width: 100%; }
 
 /* main */
 .main { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 28px 260px; }

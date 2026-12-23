@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"zapretctl/internal/i18n"
 	"zapretctl/internal/zapret"
 )
 
@@ -20,6 +21,7 @@ type Settings struct {
 	Strategy           string  `json:"strategy"`
 	AutoInstallUpdates bool    `json:"autoInstallUpdates"`
 	Theme              string  `json:"theme"`
+	Lang               string  `json:"lang"` // ru | en — язык окна
 	TestInit           float64 `json:"testInit"`
 	TestTimeout        float64 `json:"testTimeout"`
 	TestWorkers        int     `json:"testWorkers"`
@@ -32,6 +34,7 @@ func Default() Settings {
 		Strategy:           "general",
 		AutoInstallUpdates: true,
 		Theme:              "dark",
+		Lang:               i18n.DefaultLang(),
 		TestInit:           5,
 		TestTimeout:        5,
 		TestWorkers:        8,
@@ -93,6 +96,9 @@ func (s *Settings) Normalize() {
 	s.Strategy = strings.TrimSpace(s.Strategy)
 	if s.Theme != "light" {
 		s.Theme = "dark"
+	}
+	if s.Lang != "ru" && s.Lang != "en" {
+		s.Lang = i18n.DefaultLang()
 	}
 	if s.TestInit < 1 || s.TestInit > 60 {
 		s.TestInit = 5

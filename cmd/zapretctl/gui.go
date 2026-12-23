@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"golang.org/x/sys/windows"
 
 	"zapretctl/internal/appupdate"
+	"zapretctl/internal/i18n"
+	"zapretctl/internal/settings"
 	"zapretctl/internal/zapret"
 )
 
@@ -53,20 +56,28 @@ func acquireGuiMutex() bool {
 // привязанную функцию zret(method, payload) -> JSON; ни HTTP-сервер, ни
 // TCP-порт не создаются.
 func runGUI(layout zapret.Layout) {
+	// Язык окна: из настроек, до первой настройки — язык интерфейса Windows.
+	lang := settings.Default().Lang
+	if layout.Root != "" {
+		if s, err := settings.Load(layout); err == nil {
+			lang = s.Lang
+		}
+	}
 	if !acquireGuiMutex() {
-		showMessageBox("zapretctl уже запущен.\nЗакройте уже открытое окно.")
+		showMessageBox(i18n.T(lang, "zapretctl уже запущен.\nЗакройте уже открытое окно."))
 		return
 	}
+	title := i18n.T(lang, "zapretctl — управление zapret")
 	dataDir := guiDataDir(layout)
 	if dataDir == "" {
-		showMessageBox("Не удалось создать каталог данных WebView2 ни в LOCALAPPDATA, ни во временной папке.")
+		showMessageBox(i18n.T(lang, "Не удалось создать каталог данных WebView2 ни в LOCALAPPDATA, ни во временной папке."))
 		return
 	}
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		AutoFocus: true,
 		DataPath:  dataDir,
 		WindowOptions: webview2.WindowOptions{
-			Title:  "zapretctl — управление zapret",
+			Title:  title,
 			Width:  1180,
 			Height: 800,
 			Center: true,
@@ -76,13 +87,13 @@ func runGUI(layout zapret.Layout) {
 		},
 	})
 	if w == nil {
-		showMessageBox("Не удалось запустить WebView2.\nУбедитесь, что установлен Microsoft Edge WebView2 Runtime.")
+		showMessageBox(i18n.T(lang, "Не удалось запустить WebView2.\nУбедитесь, что установлен Microsoft Edge WebView2 Runtime."))
 		return
 	}
 	defer w.Destroy()
 
 	app := newGUIApp(layout)
-	setupTray(w)
+	setupTray(w, lang)
 	// Файлы *.old.exe остаются от самообновления, пока их кто-то выполняет.
 	appupdate.CleanOld()
 	// Без дистрибутива окно показывает первую настройку: обновлять ещё нечего.
@@ -90,15 +101,26 @@ func runGUI(layout zapret.Layout) {
 		go app.selfUpdateLoop()
 	}
 	if err := w.Bind("zret", app.handle); err != nil {
-		showMessageBox("Не удалось подключить интерфейс к Go-коду:\n" + err.Error())
+		showMessageBox(i18n.T(lang, "Не удалось подключить интерфейс к Go-коду:\n") + err.Error())
 		return
 	}
-	html := strings.Replace(guiIndexHTML, "/*{{CSS}}*/", guiCSS, 1)
-	html = strings.Replace(html, "/*{{JS}}*/", guiJS, 1)
-	w.SetTitle("zapretctl — управление zapret")
-	w.SetHtml(html)
+	w.SetTitle(title)
+	w.SetHtml(guiPageHTML())
 	w.Run()
 }
+
+// guiPageHTML собирает страницу окна: разметка + стили + скрипт + словарь.
+func guiPageHTML() string {
+	html := strings.Replace(guiIndexHTML, "/*{{CSS}}*/", guiCSS, 1)
+	html = strings.Replace(html, "/*{{JS}}*/", guiJS, 1)
+	return strings.Replace(html, "/*{{I18N}}*/", guiI18nJSON, 1)
+}
+
+// guiI18nJSON — английский словарь интерфейса для страницы (internal/i18n).
+var guiI18nJSON = func() string {
+	b, _ := json.Marshal(i18n.English())
+	return string(b)
+}()
 
 // relaunchElevated перезапускает это же приложение с правами администратора
 // (UAC-запрос). Возвращает управление только при ошибке запуска.

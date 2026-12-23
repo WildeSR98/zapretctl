@@ -18,6 +18,7 @@ import (
 	"zapretctl/internal/appupdate"
 	"zapretctl/internal/diag"
 	"zapretctl/internal/fakes"
+	"zapretctl/internal/i18n"
 	"zapretctl/internal/probe"
 	"zapretctl/internal/selfupdate"
 	"zapretctl/internal/settings"
@@ -208,7 +209,7 @@ func (a *guiApp) handle(method, payload string) string {
 		err  error
 	)
 	// До первой настройки доступны только статус, задача, установка и повышение прав.
-	if a.setupMode() && !slices.Contains([]string{"status", "job", "dismiss-job", "action", "elevate", "open-url"}, method) {
+	if a.setupMode() && !slices.Contains([]string{"status", "job", "dismiss-job", "action", "elevate", "open-url", "set-settings"}, method) {
 		return errJSON("", errors.New("дистрибутив ещё не установлен — сначала завершите настройку"))
 	}
 	switch method {
@@ -235,10 +236,20 @@ func (a *guiApp) handle(method, payload string) string {
 			err = errors.New("нет настроек")
 			break
 		}
+		if a.setupMode() {
+			// Дистрибутива и файла настроек ещё нет: запоминаем только язык
+			// окна, он сохранится в настройках после установки.
+			cfg := *req.Settings
+			cfg.Normalize()
+			setNativeLang(cfg.Lang)
+			data = cfg
+			break
+		}
 		if werr := settings.Save(a.layout, *req.Settings); werr != nil {
 			err = werr
 			break
 		}
+		setNativeLang(req.Settings.Lang)
 		data, err = settings.Load(a.layout)
 	case "auto-history":
 		data, err = sitelist.History(a.layout)
@@ -383,6 +394,8 @@ func (a *guiApp) status() (any, error) {
 			"elevated":   winservice.IsElevated(),
 			"job":        a.jobSnapshot(),
 			"updatedAt":  time.Now().Format("15:04:05"),
+			// Настроек ещё нет: язык окна — как у Windows, пока его не сменили.
+			"lang": currentLang(),
 			"setupInfo": map[string]any{
 				"root": plan.Root, "home": plan.Home, "movingExes": setup.MovesExes(),
 			},
@@ -695,6 +708,12 @@ func (a *guiApp) action(req guiReq) (any, error) {
 					return nil, needAdminError("запись в " + setup.HomeDir())
 				}
 				return nil, err
+			}
+			// Язык, выбранный в окне первого запуска, переносится в настройки.
+			cfg := settings.Default()
+			cfg.Lang = currentLang()
+			if werr := settings.Save(zapret.Layout{Root: info.Root}, cfg); werr != nil {
+				j.logf("настройки: %v", werr) // без файла останутся значения по умолчанию
 			}
 			j.setMessage("Дистрибутив установлен. Окно сейчас перезапустится.")
 			exe, args := setup.LaunchExe(info)
@@ -1312,8 +1331,8 @@ func (a *guiApp) restartSoon(launch func() error) {
 			}
 			a.mu.Unlock()
 			if a.setupMode() {
-				showMessageBox("Не удалось перезапустить окно zapretctl: " + err.Error() +
-					"\nЗакройте окно и запустите программу заново.")
+				showMessageBox(i18n.T(currentLang(), "Не удалось перезапустить окно zapretctl: ") + err.Error() +
+					i18n.T(currentLang(), "\nЗакройте окно и запустите программу заново."))
 			}
 		}
 	})

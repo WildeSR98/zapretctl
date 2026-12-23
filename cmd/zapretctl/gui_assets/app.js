@@ -23,6 +23,7 @@ const state = {
   pollTimer: null,
   settings: null,
   settingsReady: false,
+  langApplied: false, // язык из настроек применён; дальше его меняет список
   autoUpdateAttempted: false,
 };
 
@@ -32,6 +33,166 @@ const TAB_ORDER = ["home", "strategies", "tests", "sites", "updates", "diagnosti
 // (раз в 3 секунды) их не перезаписывает.
 const editedFields = new Set();
 
+/* ---------- язык интерфейса ---------- */
+
+// Исходные тексты — русские. Английский берётся из словаря I18N_EN (пакет
+// internal/i18n): точное совпадение текста узла или шаблон с {0}, {1}…
+// При английском языке новые и изменённые узлы переводятся сами.
+let uiLang = "ru";
+let i18nTemplates = []; // {re, replace} — по одному на шаблон словаря
+// Исходник каждого узла хранится отдельно: у разных русских строк перевод
+// может совпасть (Запустить и Выполнить → Run), общего обратного словаря мало.
+const i18nSourceText = new WeakMap(); // текстовый узел → исходный текст
+const i18nSourceHTML = new Map(); // элемент data-i18n → исходная разметка
+const i18nSourcePlaceholder = new Map(); // поле → исходный placeholder
+let i18nTitle = ""; // исходный <title>
+let i18nBusy = false;
+let i18nObserver = null;
+
+function i18nTable() {
+  return (window.I18N_EN && I18N_EN.text) || {};
+}
+
+function i18nCompile() {
+  i18nTemplates = [];
+  for (const [ru, en] of Object.entries(i18nTable())) {
+    if (!/\{\d+\}/.test(ru)) continue;
+    const parts = ru.split(/\{\d+\}/);
+    let re = "";
+    for (let i = 0; i + 1 < parts.length; i++) {
+      const group = i + 2 < parts.length ? "(.*?)" : "(.*)";
+      re += i18nEscape(parts[i]) + group;
+    }
+    re += i18nEscape(parts[parts.length - 1]);
+    i18nTemplates.push({
+      re: new RegExp("^" + re + "$"),
+      replace: en.replace(/\{(\d+)\}/g, (_, n) => "$" + (Number(n) + 1)),
+    });
+  }
+  // Более длинные шаблоны проверяются первыми.
+  i18nTemplates.sort((a, b) => b.re.source.length - a.re.source.length);
+}
+
+function i18nEscape(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// t переводит строку (при русском языке возвращает её же). Подстановки
+// внутри шаблона переводятся тем же словарем.
+function t(text) {
+  const table = i18nTable();
+  if (uiLang !== "en") return text;
+  if (table[text]) return table[text];
+  for (const p of i18nTemplates) {
+    const m = p.re.exec(text);
+    if (!m) continue;
+    const groups = m.slice(1).map(t);
+    return p.replace.replace(/\$(\d+)/g, (_, n) => groups[Number(n) - 1]);
+  }
+  // Строки, склеенные через « · », переводятся по частям.
+  if (text.includes(" · ")) {
+    const parts = text.split(" · ");
+    const out = parts.map(t);
+    if (out.some((part, i) => part !== parts[i])) return out.join(" · ");
+  }
+  return text;
+}
+
+function translateTextNode(node) {
+  if (i18nBusy || node.nodeType !== 3 || !node.parentElement) return;
+  if (node.parentElement.closest("[data-no-i18n]")) return;
+  const raw = node.nodeValue;
+  const lead = raw.match(/^\s*/)[0];
+  const trail = raw.match(/\s*$/)[0];
+  const core = raw.slice(lead.length, raw.length - trail.length);
+  let out;
+  if (uiLang === "en") {
+    if (!core) return;
+    i18nSourceText.set(node, raw);
+    // Многострочный текст (журнал задачи) переводится построчно.
+    const text = core.includes("\n")
+      ? core.split("\n").map((line) => { const pad = line.match(/^\s*/)[0]; return pad + t(line.trim()); }).join("\n")
+      : t(core);
+    out = lead + text + trail;
+  } else {
+    if (!i18nSourceText.has(node)) return;
+    out = i18nSourceText.get(node);
+    i18nSourceText.delete(node);
+  }
+  if (out === raw) return;
+  i18nBusy = true;
+  node.nodeValue = out;
+  i18nBusy = false;
+}
+
+// Элементы с разметкой (data-i18n) заменяются целиком; при русском языке
+// возвращается исходная разметка.
+function translateElement(el) {
+  const html = window.I18N_EN && I18N_EN.html && I18N_EN.html[el.dataset.i18n];
+  if (uiLang === "en" && html) {
+    if (!i18nSourceHTML.has(el)) i18nSourceHTML.set(el, el.innerHTML);
+    if (el.innerHTML !== html) el.innerHTML = html;
+  } else if (i18nSourceHTML.has(el) && el.innerHTML !== i18nSourceHTML.get(el)) {
+    el.innerHTML = i18nSourceHTML.get(el);
+  }
+}
+
+function translateTree(root) {
+  if (!root || root.nodeType !== 1 || !root.querySelectorAll) return;
+  root.querySelectorAll("[data-i18n]").forEach(translateElement);
+  root.querySelectorAll("[placeholder]").forEach((el) => {
+    if (!i18nSourcePlaceholder.has(el)) i18nSourcePlaceholder.set(el, el.placeholder);
+    const out = t(i18nSourcePlaceholder.get(el));
+    if (out !== el.placeholder) el.placeholder = out;
+  });
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) translateTextNode(n);
+}
+
+function i18nWatch() {
+  if (i18nObserver) i18nObserver.disconnect();
+  i18nObserver = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (i18nBusy) return;
+      if (m.type === "characterData") {
+        translateTextNode(m.target);
+      } else {
+        m.addedNodes.forEach((n) => (n.nodeType === 3 ? translateTextNode(n) : translateTree(n)));
+      }
+    }
+  });
+  i18nObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+// setLanguage переключает язык окна: переводит уже показанное и дальше
+// следит за новыми узлами (только при английском — русский это исходник).
+function setLanguage(lang) {
+  lang = lang === "en" ? "en" : "ru";
+  $("langSelect").value = lang;
+  if (lang === uiLang) return;
+  uiLang = lang;
+  document.documentElement.lang = uiLang;
+  if (uiLang === "en") {
+    i18nTitle = document.title;
+    document.title = t(i18nTitle);
+  } else if (i18nTitle) {
+    document.title = i18nTitle;
+  }
+  if (i18nObserver) {
+    i18nObserver.disconnect();
+    i18nObserver = null;
+  }
+  translateTree(document.body);
+  if (uiLang === "en") i18nWatch();
+  // Динамические строки с подстановками переведёт повторная отрисовка.
+  if (state.status) applyStatus(state.status);
+  if (state.job) updateJob(state.job);
+  if (state.strategies.length) {
+    renderStrategyList();
+    renderTestStrategies();
+  }
+}
+
 let settingsTimer = null;
 function currentUISettings() {
   const base = state.settings || {};
@@ -39,6 +200,7 @@ function currentUISettings() {
     strategy: state.selected || base.strategy || "general",
     autoInstallUpdates: $("autoInstallUpdates").checked,
     theme: document.body.classList.contains("light") ? "light" : "dark",
+    lang: uiLang,
     testInit: parseFloat($("testInit").value) || 5,
     testTimeout: parseFloat($("testTimeout").value) || 5,
     testWorkers: parseInt($("testWorkers").value, 10) || 8,
@@ -64,6 +226,12 @@ function applySettings(s) {
   if (!s) return;
   state.settings = s;
   state.settingsReady = true;
+  // Язык берётся из настроек один раз: опрос статуса идёт каждые 3 секунды
+  // и ответом со старым языком отменил бы только что выбранный.
+  if (!state.langApplied) {
+    state.langApplied = true;
+    setLanguage(s.lang || "ru");
+  }
   document.body.classList.toggle("light", s.theme === "light");
   $("btnTheme").textContent = s.theme === "light" ? "Тёмная тема" : "Светлая тема";
   $("autoInstallUpdates").checked = !!s.autoInstallUpdates;
@@ -330,6 +498,10 @@ function applySetup(st) {
     : "Файлы программы остаются в " + info.home + ".";
   $("pageTitle").textContent = "Первый запуск";
   $("updatedAt").textContent = "обновлено " + st.updatedAt;
+  if (!state.langApplied) {
+    state.langApplied = true;
+    setLanguage(st.lang || "ru");
+  }
 }
 
 /* Служба zapret установлена и не остановлена: ручной запуск и тесты
@@ -1121,6 +1293,13 @@ function wireEvents() {
     persistSettings();
   });
   $("btnHideTray").addEventListener("click", () => { api("hide-window").catch(handleError); });
+  $("langSelect").addEventListener("change", (ev) => {
+    setLanguage(ev.target.value);
+    // До установки дистрибутива файла настроек нет: zapretctl запоминает
+    // язык и сохранит его после установки.
+    if (state.settingsReady) persistSettings();
+    else api("set-settings", { settings: { lang: uiLang } }).catch(handleError);
+  });
   $("btnFixSite").addEventListener("click", () => {
     const first = $("siteInput").value.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)[0];
     if (!first) {
@@ -1225,6 +1404,9 @@ function wireEvents() {
 /* ---------- init ---------- */
 
 async function init() {
+  i18nCompile();
+  // До загрузки настроек — язык системы, чтобы окно не мигало чужим текстом.
+  setLanguage(navigator.language && navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en");
   wireEvents();
   if (!window.zret) {
     $("bridgeWarning").classList.remove("hidden");

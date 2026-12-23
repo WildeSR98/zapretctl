@@ -31,6 +31,10 @@
       <div id="elevatedBadge" class="badge">проверка прав…</div>
       <button id="btnElevate" class="btn small hidden">Запустить от администратора</button>
       <button id="btnTheme" class="btn small ghost">Светлая тема</button>
+      <select id="langSelect" data-no-i18n title="Language / Язык">
+        <option value="ru">Русский</option>
+        <option value="en">English</option>
+      </select>
       <button id="btnHideTray" class="btn small ghost">Свернуть в трей</button>
       <div id="bridgeWarning" class="badge fail hidden">нет связи с zapretctl</div>
     </div>
@@ -56,7 +60,7 @@
           <button id="btnSetup" class="btn primary">Скачать и установить</button>
         </div>
         <p class="hint" id="setupNote"></p>
-        <p class="hint">Дистрибутив уже распакован? Положите <code>zapretctl.exe</code> и <code>zapretctl-gui.exe</code> в его папку и запустите снова.</p>
+        <p class="hint" data-i18n="setup.have">Дистрибутив уже распакован? Положите <code>zapretctl.exe</code> и <code>zapretctl-gui.exe</code> в его папку и запустите снова.</p>
       </div>
     </section>
 
@@ -87,7 +91,7 @@
 
       <div class="panel welcome hidden" id="welcomeCard">
         <h2>С чего начать</h2>
-        <p class="hint" style="margin-top:0"><b>Служба Windows</b> включает обход при входе в систему и работает постоянно — окно zapretctl тогда служит панелью управления. <b>Без службы</b> движок запускается вручную и работает до остановки или перезагрузки. Не знаете, какая стратегия работает у вашего провайдера, — прогоните тесты (все стратегии, несколько минут).</p>
+        <p class="hint" data-i18n="welcome.hint" style="margin-top:0"><b>Служба Windows</b> включает обход при входе в систему и работает постоянно — окно zapretctl тогда служит панелью управления. <b>Без службы</b> движок запускается вручную и работает до остановки или перезагрузки. Не знаете, какая стратегия работает у вашего провайдера, — прогоните тесты (все стратегии, несколько минут).</p>
         <div class="row">
           <button id="btnWelcomeInstall" class="btn primary">Установить службу</button>
           <button id="btnWelcomeTests" class="btn">Прогнать тесты</button>
@@ -120,7 +124,7 @@
             <button data-gf="tcp">TCP</button>
             <button data-gf="udp">UDP</button>
           </div>
-          <p class="hint">Расширяет обход на порты из диапазонов ниже (по умолчанию 1024–65535; можно задать свои, например <code>1024-1934,1936-65535</code>). Применяется после перезапуска zapret.</p>
+          <p class="hint" data-i18n="gf.hint">Расширяет обход на порты из диапазонов ниже (по умолчанию 1024–65535; можно задать свои, например <code>1024-1934,1936-65535</code>). Применяется после перезапуска zapret.</p>
           <div class="row" style="margin-top:8px">
             <label class="muted small">TCP <input type="text" id="gfTcp" class="ports" spellcheck="false"></label>
             <label class="muted small">UDP <input type="text" id="gfUdp" class="ports" spellcheck="false"></label>
@@ -137,7 +141,7 @@
           <h3>Авто-проверка обновлений</h3>
           <div id="autoStatus" class="card-value" style="font-size:16px">—</div>
           <button id="btnAutoToggle" class="btn small">Переключить</button>
-          <p class="hint">При включённой опции <b>запуск из консоли</b> (<code>run</code>) мягко проверяет новую версию на GitHub.</p>
+          <p class="hint" data-i18n="autocheck.hint">При включённой опции <b>запуск из консоли</b> (<code>run</code>) мягко проверяет новую версию на GitHub.</p>
         </div>
       </div>
 
@@ -147,7 +151,7 @@
           <select id="ytwsMode" class="grow" style="max-width:340px"></select>
           <button id="btnYtwsApply" class="btn">Применить</button>
         </div>
-        <p class="hint">Режим по умолчанию — <code>ws-disorder</code>. Применяется после перезапуска zapret.</p>
+        <p class="hint" data-i18n="ytws.hint">Режим по умолчанию — <code>ws-disorder</code>. Применяется после перезапуска zapret.</p>
       </div>
 
       <div class="panel" style="margin-top:14px">
@@ -175,13 +179,13 @@
       <div class="panel">
         <h2>Аргументы winws.exe</h2>
         <div class="muted small" id="argsName" style="margin-bottom:8px">Выберите стратегию в списке выше</div>
-        <pre class="args" id="argsPreview">—</pre>
+        <pre class="args" id="argsPreview" data-no-i18n data-no-i18n>—</pre>
       </div>
       <div class="panel">
         <h2>Заготовки пакетов (Active Fakes)</h2>
         <div class="kv"><span class="muted">Активна для Discord UDP</span><b id="fakeDiscord">—</b></div>
         <div class="kv"><span class="muted">Активна для Game Filter UDP</span><b id="fakeGame">—</b></div>
-        <p class="hint" style="margin-top:8px">Стратегии подставляют <code>bin\ACTIVE_DISCORD_UDP.bin</code> и <code>bin\ACTIVE_GAME_UDP.bin</code>. Здесь видно, какая заготовка совпадает с ними по SHA-256, и можно заменить их другой заготовкой. Применяется после перезапуска zapret.</p>
+        <p class="hint" data-i18n="fakes.hint" style="margin-top:8px">Стратегии подставляют <code>bin\ACTIVE_DISCORD_UDP.bin</code> и <code>bin\ACTIVE_GAME_UDP.bin</code>. Здесь видно, какая заготовка совпадает с ними по SHA-256, и можно заменить их другой заготовкой. Применяется после перезапуска zapret.</p>
         <div id="fakeList" class="fake-list"><span class="muted small">Загружаю…</span></div>
       </div>
     </section>
@@ -190,7 +194,7 @@
     <section class="tab" id="tab-sites">
       <div class="panel">
         <h2>Проверка сайтов и автодобавление в списки</h2>
-        <p class="hint" style="margin-top:0">Введите адреса (по одному в строке или через запятую). Если сайт не загружается, его домен добавляется в <code>lists\list-general-user.txt</code>, а IP-адреса — в <code>lists\ipset-all.txt</code> и <code>lists\ipset-auto-user.txt</code>. Уже существующие записи и исключения не трогаются.</p>
+        <p class="hint" data-i18n="sites.hint" style="margin-top:0">Введите адреса (по одному в строке или через запятую). Если сайт не загружается, его домен добавляется в <code>lists\list-general-user.txt</code>, а IP-адреса — в <code>lists\ipset-all.txt</code> и <code>lists\ipset-auto-user.txt</code>. Уже существующие записи и исключения не трогаются.</p>
         <textarea id="siteInput" class="site-input" rows="4" spellcheck="false" placeholder="https://example.com&#10;rutracker.org&#10;https://www.youtube.com/watch?v=..."></textarea>
         <div class="row" style="margin-top:12px">
           <label class="check"><input type="checkbox" id="siteAdd" checked> Добавлять в списки, если сайт не загружается</label>
@@ -214,7 +218,7 @@
       </div>
       <div class="panel">
         <h3>Как это работает</h3>
-        <p class="hint" style="margin-top:0">Сначала выполняется HTTPS-запрос. При ошибке соединения домен попадает в пользовательский hostlist (правила zapret начинают применять обход к этому SNI), а полученные через DNS IP — в ipset. <code>ipset-auto-user.txt</code> хранит только авто-добавленные IP, чтобы <code>update-ipset</code> и «Обновить все списки» их не теряли.</p>
+        <p class="hint" data-i18n="sites.how" style="margin-top:0">Сначала выполняется HTTPS-запрос. При ошибке соединения домен попадает в пользовательский hostlist (правила zapret начинают применять обход к этому SNI), а полученные через DNS IP — в ipset. <code>ipset-auto-user.txt</code> хранит только авто-добавленные IP, чтобы <code>update-ipset</code> и «Обновить все списки» их не теряли.</p>
       </div>
     </section>
 
@@ -240,7 +244,7 @@
           <button id="btnStartTests" class="btn primary">Запустить тесты</button>
           <button id="btnCancelTests" class="btn danger-outline">Отменить</button>
         </div>
-        <p class="hint">Тесты требуют прав администратора и установленной службы не должно быть. Перед началом запоминаются запущенные winws.exe и в конце восстанавливаются. Во время тестов winws.exe временно перезапускается.</p>
+        <p class="hint" data-i18n="tests.hint">Тесты требуют прав администратора и установленной службы не должно быть. Перед началом запоминаются запущенные winws.exe и в конце восстанавливаются. Во время тестов winws.exe временно перезапускается.</p>
         <div id="testResult"></div>
       </div>
       <div class="panel">
@@ -268,7 +272,7 @@
           <div class="row" id="updateLinks" style="margin-top:10px"></div>
           <div id="downloadInfo" class="hint"></div>
           <label class="check" style="margin-top:10px"><input type="checkbox" id="autoInstallUpdates" checked> Автообновление: проверять и устанавливать новую версию при запуске</label>
-          <p class="hint">Автообновление скачивает архив, сверяет SHA-256 с GitHub, делает резервную копию заменяемых файлов, останавливает zapret, обновляет файлы и запускает его снова. Списки <code>*-user.txt</code>, настройки и ipset-состояние сохраняются. Кнопка «Скачать архив» — ручной режим без установки.</p>
+          <p class="hint" data-i18n="upd.auto.hint">Автообновление скачивает архив, сверяет SHA-256 с GitHub, делает резервную копию заменяемых файлов, останавливает zapret, обновляет файлы и запускает его снова. Списки <code>*-user.txt</code>, настройки и ipset-состояние сохраняются. Кнопка «Скачать архив» — ручной режим без установки.</p>
         </div>
         <div class="panel">
           <h3>IPSet List</h3>
@@ -278,7 +282,7 @@
             <button id="btnUpdateLists" class="btn">Обновить все списки</button>
             <button id="btnOpenUpdates" class="btn ghost small">Папка updates</button>
           </div>
-          <p class="hint">«Обновить ipset-all.txt» скачивает список IP. «Обновить все списки» дополнительно обновляет <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code>. Списки вливаются, а не заменяются: добавленные вами записи и авто-добавленные IP сохраняются.</p>
+          <p class="hint" data-i18n="upd.ipset.hint">«Обновить ipset-all.txt» скачивает список IP. «Обновить все списки» дополнительно обновляет <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code>. Списки вливаются, а не заменяются: добавленные вами записи и авто-добавленные IP сохраняются.</p>
         </div>
         <div class="panel">
           <h3>Hosts File</h3>
@@ -288,11 +292,11 @@
             <button id="btnCheckHosts" class="btn">Проверить hosts</button>
             <button id="btnApplyHosts" class="btn primary hidden">Обновить блок в hosts</button>
           </div>
-          <p class="hint">Блок из репозитория вливается между маркерами zapretctl: добавленные вручную записи сохраняются, удалённые upstream уходят. Автоматическая запись требует прав администратора и создаёт резервную копию <code>hosts.zapretctl.bak</code>.</p>
+          <p class="hint" data-i18n="upd.hosts.hint">Блок из репозитория вливается между маркерами zapretctl: добавленные вручную записи сохраняются, удалённые upstream уходят. Автоматическая запись требует прав администратора и создаёт резервную копию <code>hosts.zapretctl.bak</code>.</p>
         </div>
         <div class="panel">
           <h3>Как обновиться</h3>
-          <p class="hint" style="margin-top:0">1. Нажмите «Скачать архив».<br>2. Распакуйте в новый каталог.<br>3. Закройте zapretctl и перенесите свои списки из <code>lists</code>.<br>4. Запустите новую версию из нового каталога.</p>
+          <p class="hint" data-i18n="upd.how" style="margin-top:0">1. Нажмите «Скачать архив».<br>2. Распакуйте в новый каталог.<br>3. Закройте zapretctl и перенесите свои списки из <code>lists</code>.<br>4. Запустите новую версию из нового каталога.</p>
           <div class="row"><button id="btnOpenRoot" class="btn small ghost">Открыть папку zapret</button><button id="btnRollbackUpdate" class="btn small danger-outline">Откатить последнее обновление</button></div>
         </div>
         <div class="panel">
@@ -302,7 +306,7 @@
             <button id="btnSelfUpdate" class="btn">Обновить zapretctl</button>
             <button id="btnSelfRollback" class="btn small ghost hidden">Вернуть прежнюю версию zapretctl</button>
           </div>
-          <p class="hint">zapretctl проверяет свои релизы при запуске окна и раз в 6 часов; найдя новую версию, обновляет файлы и перезапускает окно. Служба и движок не перезапускаются — для них новая версия вступает в силу при следующем запуске. Прежняя версия хранится в <code>utils\backups\zapretctl</code>.</p>
+          <p class="hint" data-i18n="upd.app.hint">zapretctl проверяет свои релизы при запуске окна и раз в 6 часов; найдя новую версию, обновляет файлы и перезапускает окно. Служба и движок не перезапускаются — для них новая версия вступает в силу при следующем запуске. Прежняя версия хранится в <code>utils\backups\zapretctl</code>.</p>
         </div>
       </div>
     </section>
@@ -348,7 +352,7 @@
   <div class="modal-card">
     <h3 id="modalTitle">—</h3>
     <div id="modalText" class="modal-text"></div>
-    <pre id="modalPre" class="modal-pre hidden"></pre>
+    <pre id="modalPre" data-no-i18n data-no-i18n class="modal-pre hidden"></pre>
     <div class="modal-actions">
       <button id="modalCancel" class="btn ghost hidden">Отмена</button>
       <button id="modalOk" class="btn primary">OK</button>
@@ -356,6 +360,11 @@
   </div>
 </div>
 
+<script>
+// Английский словарь интерфейса — его подставляет zapretctl (internal/i18n).
+// var, а не const: свойство window доступно из app.js.
+var I18N_EN = /*{{I18N}}*/;
+</script>
 <script>
 /*{{JS}}*/
 </script>

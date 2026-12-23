@@ -124,6 +124,15 @@ func TestHandleSetupMode(t *testing.T) {
 		!strings.Contains(string(r.Data), `"movingExes":true`) {
 		t.Fatalf("status: ok=%v data=%s err=%s", r.OK, r.Data, r.Error)
 	}
+	// Язык окна первого запуска zapretctl запоминает и отдаёт в статусе.
+	t.Cleanup(func() { setNativeLang("") })
+	if r = callAPI(t, app, "set-settings", `{"settings":{"lang":"en"}}`); !r.OK ||
+		!strings.Contains(string(r.Data), `"lang":"en"`) {
+		t.Fatalf("set-settings без дистрибутива: ok=%v data=%s err=%s", r.OK, r.Data, r.Error)
+	}
+	if r = callAPI(t, app, "status", ""); !strings.Contains(string(r.Data), `"lang":"en"`) {
+		t.Errorf("status после смены языка: %s", r.Data)
+	}
 	for _, call := range [][2]string{
 		{"strategies", ""}, {"get-settings", ""}, {"diagnose", ""}, {"reports", ""},
 		{"action", `{"type":"uninstall"}`}, {"action", `{"type":"self-update"}`},

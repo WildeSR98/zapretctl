@@ -2,11 +2,14 @@ package main
 
 import (
 	_ "embed"
+	"sync"
 	"sync/atomic"
 
 	systray "github.com/getlantern/systray"
 	webview2 "github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
+
+	"zapretctl/internal/i18n"
 )
 
 //go:embed gui_assets/icon.ico
@@ -21,29 +24,54 @@ var (
 // setupTray добавляет иконку в системный трей. Полноценное сворачивание по
 // крестику не перехватывается: свернуть окно можно кнопкой/пунктом меню трея,
 // «Открыть окно» возвращает его, «Выход» завершает приложение.
-func setupTray(w webview2.WebView) {
+func setupTray(w webview2.WebView, lang string) {
 	guiWebview = w
 	guiHwnd = uintptr(w.Window())
+	setNativeLang(lang)
 	go systray.Run(trayReady, func() {})
 }
 
+// nativeLang — язык того, что рисует не страница: заголовок окна, меню
+// трея, окно первого запуска. Страница опрашивает его и меняет через мост
+// с разных потоков.
+type langState struct {
+	sync.Mutex
+	value string
+}
+
+var nativeLang langState
+
+func currentLang() string {
+	nativeLang.Lock()
+	defer nativeLang.Unlock()
+	return nativeLang.value
+}
+
+var (
+	// trayOpen, trayHide, trayQuit — пункты меню; их русские подписи в том же
+	// порядке лежат в traySources.
+	trayOpen, trayHide, trayQuit *systray.MenuItem
+	traySources                  = [...]string{"Открыть окно", "Свернуть окно", "Выход"}
+)
+
 func trayReady() {
+	lang := currentLang()
 	trayOK.Store(true)
 	systray.SetIcon(guiIconICO)
 	systray.SetTitle("zapretctl")
-	systray.SetTooltip("zapretctl — управление zapret")
-	mOpen := systray.AddMenuItem("Открыть окно", "")
-	mHide := systray.AddMenuItem("Свернуть окно", "")
+	systray.SetTooltip(i18n.T(lang, "zapretctl — управление zapret"))
+	trayOpen = systray.AddMenuItem(i18n.T(lang, traySources[0]), "")
+	trayHide = systray.AddMenuItem(i18n.T(lang, traySources[1]), "")
 	systray.AddSeparator()
-	mQuit := systray.AddMenuItem("Выход", "")
+	trayQuit = systray.AddMenuItem(i18n.T(lang, traySources[2]), "")
 	go func() {
 		for {
 			select {
-			case <-mOpen.ClickedCh:
+			case <-trayOpen.ClickedCh:
 				showMainWindow()
-			case <-mHide.ClickedCh:
+			case <-trayHide.ClickedCh:
 				hideMainWindow()
-			case <-mQuit.ClickedCh:
+			case <-trayQuit.ClickedCh:
 				if guiWebview != nil {
 					guiWebview.Terminate()
 				}
@@ -52,6 +80,31 @@ func trayReady() {
 			}
 		}
 	}()
+}
+
+// setNativeLang запоминает язык окна и меняет заголовок окна и подписи
+// трея после смены языка в настройках.
+func setNativeLang(lang string) {
+	nativeLang.Lock()
+	changed := lang != nativeLang.value
+	nativeLang.value = lang
+	nativeLang.Unlock()
+	if !changed {
+		return
+	}
+	if guiWebview != nil {
+		guiWebview.SetTitle(i18n.T(lang, "zapretctl — управление zapret"))
+	}
+	// Без запущенного трея его вызывать нельзя: нет ещё окна с иконкой.
+	if !trayOK.Load() {
+		return
+	}
+	systray.SetTooltip(i18n.T(lang, "zapretctl — управление zapret"))
+	for i, item := range []*systray.MenuItem{trayOpen, trayHide, trayQuit} {
+		if item != nil {
+			item.SetTitle(i18n.T(lang, traySources[i]))
+		}
+	}
 }
 
 func showMainWindow() {

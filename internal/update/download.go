@@ -16,9 +16,9 @@ import (
 	"zapretctl/internal/zapret"
 )
 
-// releaseAPIURL — адрес GitHub API; переменная, чтобы тесты подставляли свой
-// сервер.
-var releaseAPIURL = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest"
+// ReleaseAPIURL — последний релиз дистрибутива через GitHub API; переменная,
+// чтобы тесты других пакетов подставляли свой сервер.
+var ReleaseAPIURL = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest"
 
 // ReleaseAsset — файл релиза на GitHub.
 type ReleaseAsset struct {
@@ -172,7 +172,12 @@ func DownloadAsset(ctx context.Context, rel ReleaseInfo, match func(name string)
 // utils\updates (рядом сохраняется .sha256). Установку/распаковку не
 // выполняет — это осознанно ручной шаг, чтобы не затереть работающую сборку.
 func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(downloaded, total int64)) (DownloadResult, error) {
-	rel, err := FetchRelease(ctx, releaseAPIURL)
+	return DownloadLatestTo(ctx, filepath.Join(layout.Utils, "updates"), progress)
+}
+
+// DownloadLatestTo скачивает zip-архив последнего релиза дистрибутива в dir.
+func DownloadLatestTo(ctx context.Context, dir string, progress func(downloaded, total int64)) (DownloadResult, error) {
+	rel, err := FetchRelease(ctx, ReleaseAPIURL)
 	if err != nil {
 		return DownloadResult{}, err
 	}
@@ -180,5 +185,5 @@ func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(dow
 		name = strings.ToLower(name)
 		return strings.HasSuffix(name, ".zip") && strings.Contains(name, "zapret-discord-youtube")
 	}
-	return DownloadAsset(ctx, rel, isDistroZip, filepath.Join(layout.Utils, "updates"), progress)
+	return DownloadAsset(ctx, rel, isDistroZip, dir, progress)
 }

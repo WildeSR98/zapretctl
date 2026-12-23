@@ -45,8 +45,14 @@ func (l Layout) WinwsPath() string {
 	return filepath.Join(l.Bin, "winws.exe")
 }
 
-// FindRoot ищет каталог zapret: explicit > ZAPRET_ROOT > текущий каталог >
-// каталог exe > его родитель. Корнем считается каталог с bin\winws.exe.
+// RootFile — файл рядом с exe, в котором записан каталог zapret. Его пишет
+// setup, перенося exe в ProgramData: дистрибутив лежит не рядом, и без
+// указателя exe его не найдёт.
+const RootFile = "zapretctl.root"
+
+// FindRoot ищет каталог zapret: explicit > ZAPRET_ROOT > zapretctl.root рядом
+// с exe > текущий каталог > каталог exe > его родитель. Корнем считается
+// каталог с bin\winws.exe.
 func FindRoot(explicit string) (Layout, error) {
 	fromEnv := explicit == "" && os.Getenv("ZAPRET_ROOT") != ""
 	var candidates []string
@@ -56,6 +62,13 @@ func FindRoot(explicit string) (Layout, error) {
 	case fromEnv:
 		candidates = append(candidates, os.Getenv("ZAPRET_ROOT"))
 	default:
+		if exe, err := os.Executable(); err == nil {
+			if pointer, err := os.ReadFile(filepath.Join(filepath.Dir(exe), RootFile)); err == nil {
+				if dir := strings.TrimSpace(string(pointer)); dir != "" {
+					candidates = append(candidates, dir)
+				}
+			}
+		}
 		if wd, err := os.Getwd(); err == nil {
 			candidates = append(candidates, wd)
 		}

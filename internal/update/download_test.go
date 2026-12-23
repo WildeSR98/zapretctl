@@ -42,9 +42,9 @@ func TestDownloadLatestDigest(t *testing.T) {
 	srv = httptest.NewServer(mux)
 	defer srv.Close()
 
-	oldAPI := releaseAPIURL
-	releaseAPIURL = srv.URL + "/releases/latest"
-	defer func() { releaseAPIURL = oldAPI }()
+	oldAPI := ReleaseAPIURL
+	ReleaseAPIURL = srv.URL + "/releases/latest"
+	defer func() { ReleaseAPIURL = oldAPI }()
 
 	layout := zapret.Layout{Utils: t.TempDir()}
 	dst := filepath.Join(layout.Utils, "updates", "zapret-discord-youtube-9.9.9.zip")

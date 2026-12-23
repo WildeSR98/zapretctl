@@ -358,3 +358,10 @@ panic. Теперь проверяется `int32(res) < 0` и выводятс�
 - Диагностика: кнопка «Сохранить отчёт» пишет текст в
   `utils\test results\diagnostics-<дата>.txt`.
 - CI: `.github/workflows/ci.yml` (go vet, go test, сборка CLI и GUI).
+
+## Лицензия
+
+Код zapretctl распространяется по MIT (файл `LICENSE`, © WildeSR98). Входит
+форк `third_party/go-webview2` — MIT, © его авторы (см. `LICENSE` в его
+каталоге). Сам дистрибутив zapret-discord-youtube и движок zapret — отдельные
+проекты со своими лицензиями; zapretctl их только запускает.

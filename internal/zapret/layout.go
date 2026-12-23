@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"zapretctl/internal/strategy"
@@ -102,12 +103,36 @@ func FindRoot(explicit string) (Layout, error) {
 // TCP/UDP и человекочитаемое состояние — как :game_switch_status в service.bat.
 // Неизвестное содержимое файла трактуем как «выключено».
 func (l Layout) GameFilter() (tcp, udp, status string) {
-	raw, err := os.ReadFile(filepath.Join(l.Utils, "game_filter.enabled"))
-	if err != nil {
+	tcpRange, udpRange, mode := l.gameFilterSettings()
+	switch mode {
+	case "all":
+		return tcpRange, udpRange, "enabled (TCP and UDP)"
+	case "tcp":
+		return tcpRange, NoPorts, "enabled (TCP)"
+	case "udp":
+		return NoPorts, udpRange, "enabled (UDP)"
+	default:
 		return NoPorts, NoPorts, "disabled"
 	}
+}
+
+// GameFilterRanges возвращает настроенные диапазоны портов TCP и UDP
+// независимо от режима Game Filter (по умолчанию 1024-65535).
+func (l Layout) GameFilterRanges() (tcp, udp string) {
+	tcp, udp, _ = l.gameFilterSettings()
+	return tcp, udp
+}
+
+// gameFilterSettings читает режим и диапазоны портов из
+// utils\game_filter.enabled: некорректный диапазон заменяется стандартным,
+// неизвестный режим — «выключено».
+func (l Layout) gameFilterSettings() (tcpRange, udpRange, mode string) {
+	raw, err := os.ReadFile(filepath.Join(l.Utils, "game_filter.enabled"))
+	if err != nil {
+		return FullPortRange, FullPortRange, "disabled"
+	}
 	text := strings.TrimPrefix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\ufeff")
-	tcpRange, udpRange, mode := FullPortRange, FullPortRange, ""
+	tcpRange, udpRange, mode = FullPortRange, FullPortRange, ""
 	if l.IsV2() {
 		for _, line := range strings.Split(text, "\n") {
 			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
@@ -123,14 +148,14 @@ func (l Layout) GameFilter() (tcp, udp, status string) {
 			case "tcp":
 				if v == "" {
 					mode = "tcp"
-				} else {
-					tcpRange = v
+				} else if valid, err := ValidatePortRanges(v); err == nil {
+					tcpRange = valid
 				}
 			case "udp":
 				if v == "" {
 					mode = "udp"
-				} else {
-					udpRange = v
+				} else if valid, err := ValidatePortRanges(v); err == nil {
+					udpRange = valid
 				}
 			}
 		}
@@ -142,38 +167,96 @@ func (l Layout) GameFilter() (tcp, udp, status string) {
 		mode = strings.ToLower(strings.TrimSpace(strings.SplitN(text, "\n", 2)[0]))
 	}
 	switch mode {
-	case "all":
-		return tcpRange, udpRange, "enabled (TCP and UDP)"
-	case "tcp":
-		return tcpRange, NoPorts, "enabled (TCP)"
-	case "udp":
-		return NoPorts, udpRange, "enabled (UDP)"
+	case "all", "tcp", "udp":
 	default:
-		return NoPorts, NoPorts, "disabled"
+		mode = "disabled"
 	}
+	return tcpRange, udpRange, mode
+}
+
+// ValidatePortRanges проверяет список портов и диапазонов через запятую —
+// как :validate_game_filter_range в service.bat: «1024-1934,1936-65535»,
+// без ведущих нулей, порт не больше 65535, начало не больше конца. Пробелы
+// игнорируются. Возвращает список без пробелов.
+func ValidatePortRanges(s string) (string, error) {
+	s = strings.ReplaceAll(strings.TrimSpace(s), " ", "")
+	if s == "" {
+		return "", errors.New("пустой список портов")
+	}
+	portNumber := func(p string) (int, bool) {
+		if len(p) == 0 || len(p) > 5 || p[0] < '1' || p[0] > '9' {
+			return 0, false
+		}
+		n := 0
+		for _, c := range p {
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			n = n*10 + int(c-'0')
+		}
+		return n, n <= 65535
+	}
+	for _, item := range strings.Split(s, ",") {
+		start, end, ranged := strings.Cut(item, "-")
+		if !ranged {
+			end = start
+		}
+		from, okFrom := portNumber(start)
+		to, okTo := portNumber(end)
+		if !okFrom || !okTo || from > to {
+			return "", fmt.Errorf("недопустимый порт или диапазон %q (пример: 1024-1934,1936-65535)", item)
+		}
+	}
+	return s, nil
 }
 
 // SetGameFilter переключает режим Game Filter: off удаляет файл-флаг,
-// all/tcp/udp записывают его — как :game_switch в service.bat.
-// После смены режима запущенный winws.exe нужно перезапустить.
+// all/tcp/udp записывают его — как :game_switch в service.bat. Заданные
+// диапазоны портов сохраняются. После смены режима запущенный winws.exe
+// нужно перезапустить.
 func (l Layout) SetGameFilter(mode string) error {
-	path := filepath.Join(l.Utils, "game_filter.enabled")
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", "off", "none", "disable", "0":
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(l.Utils, "game_filter.enabled")); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	case "all", "tcp", "udp":
-		value := strings.ToLower(strings.TrimSpace(mode))
-		content := value + "\r\n"
-		if l.IsV2() {
-			content = "mode=" + value + "\r\n"
-		}
-		return os.WriteFile(path, []byte(content), 0o644)
+		tcp, udp, _ := l.gameFilterSettings()
+		return l.writeGameFilter(strings.ToLower(strings.TrimSpace(mode)), tcp, udp)
 	default:
 		return fmt.Errorf("неизвестный режим Game Filter %q (допустимо: off, all, tcp, udp)", mode)
 	}
+}
+
+// SetGameFilterPorts задаёт диапазоны портов TCP и UDP для Game Filter
+// («1024-1934,1936-65535»), не меняя режим, — как :change_game_filter_range.
+// Диапазоны поддерживаются только сборкой 2.x.
+func (l Layout) SetGameFilterPorts(tcp, udp string) error {
+	if !l.IsV2() {
+		return errors.New("диапазоны портов Game Filter поддерживаются только в zapret 2.x")
+	}
+	tcp, err := ValidatePortRanges(tcp)
+	if err != nil {
+		return fmt.Errorf("TCP: %w", err)
+	}
+	udp, err = ValidatePortRanges(udp)
+	if err != nil {
+		return fmt.Errorf("UDP: %w", err)
+	}
+	_, _, mode := l.gameFilterSettings()
+	return l.writeGameFilter(mode, tcp, udp)
+}
+
+// writeGameFilter сохраняет режим и диапазоны портов: в 2.x — три строки
+// «mode=…», «tcp=…», «udp=…» (:save_game_filter_settings), в 1.x — режим
+// одной строкой.
+func (l Layout) writeGameFilter(mode, tcp, udp string) error {
+	content := mode + "\r\n"
+	if l.IsV2() {
+		content = fmt.Sprintf("mode=%s\r\ntcp=%s\r\nudp=%s\r\n", mode, tcp, udp)
+	}
+	return os.WriteFile(filepath.Join(l.Utils, "game_filter.enabled"), []byte(content), 0o644)
 }
 
 // MigrateGameFilter приводит game_filter.enabled к формату установленной
@@ -228,15 +311,19 @@ func (l Layout) StrategyVars() strategy.Vars {
 	}
 }
 
-// YouTubeWS возвращает значения переменных %YoutubeWSOptions% и
-// %YoutubeWSProfile% из service.bat 2.x по файлу utils\youtube_ws.enabled.
-func (l Layout) YouTubeWS() (options, profile string) {
+// YouTubeWSModes — режимы YouTube WS в порядке меню service.bat.
+var YouTubeWSModes = []string{"disabled", "ws-fake", "ws-disorder", "ws-disorder2"}
+
+// YouTubeWSMode возвращает текущий режим YouTube WS из
+// utils\youtube_ws.enabled; без файла — ws-disorder, как в service.bat.
+// В сборке 1.x режима нет — "".
+func (l Layout) YouTubeWSMode() string {
 	if !l.IsV2() {
-		return "", ""
+		return ""
 	}
-	mode := "ws-disorder" // как в service.bat при отсутствии файла
+	mode := "ws-disorder"
 	if data, err := os.ReadFile(filepath.Join(l.Utils, "youtube_ws.enabled")); err == nil {
-		mode = ""
+		mode = "disabled"
 		for _, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 			line = strings.TrimSpace(line)
 			if len(line) > 5 && strings.EqualFold(line[:5], "mode=") {
@@ -245,6 +332,26 @@ func (l Layout) YouTubeWS() (options, profile string) {
 			}
 		}
 	}
+	return mode
+}
+
+// SetYouTubeWS записывает режим YouTube WS — как :youtube_ws_switch. После
+// смены запущенный winws.exe нужно перезапустить (или переустановить службу).
+func (l Layout) SetYouTubeWS(mode string) error {
+	if !l.IsV2() {
+		return errors.New("YouTube WS есть только в zapret 2.x")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if !slices.Contains(YouTubeWSModes, mode) {
+		return fmt.Errorf("неизвестный режим YouTube WS %q (допустимо: %s)", mode, strings.Join(YouTubeWSModes, ", "))
+	}
+	return os.WriteFile(filepath.Join(l.Utils, "youtube_ws.enabled"), []byte("mode="+mode+"\r\n"), 0o644)
+}
+
+// YouTubeWS возвращает значения переменных %YoutubeWSOptions% и
+// %YoutubeWSProfile% из service.bat 2.x по файлу utils\youtube_ws.enabled.
+func (l Layout) YouTubeWS() (options, profile string) {
+	mode := l.YouTubeWSMode()
 	var actions, extra string
 	switch mode {
 	case "ws-fake":

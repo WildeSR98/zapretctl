@@ -13,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"zapretctl/internal/appupdate"
 	"zapretctl/internal/diag"
+	"zapretctl/internal/fakes"
 	"zapretctl/internal/selfupdate"
 	"zapretctl/internal/setup"
 	"zapretctl/internal/sitelist"
@@ -44,9 +46,16 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   version                       версия zapretctl
   install ИМЯ                   (пере)создать и запустить службу "zapret" (нужен админ)
   uninstall                     остановить и удалить службу "zapret" (нужен админ)
-  game-filter [off|all|tcp|udp] показать или изменить Game Filter
+  game-filter [-tcp ДИАПАЗОН] [-udp ДИАПАЗОН] [off|all|tcp|udp]
+                                показать или изменить Game Filter и диапазоны его
+                                портов (например 1024-1934,1936-65535)
   ipset-filter [loaded|none|any|cycle]
                                 показать или переключить IPSet Filter
+  youtube-ws [disabled|ws-fake|ws-disorder|ws-disorder2]
+                                показать или переключить режим YouTube WS (2.x)
+  fakes [discord|game ИМЯ]      заготовки пакетов *.bin из bin: без аргументов —
+                                список и то, какая активна; с discord|game — сделать
+                                заготовку ИМЯ (имя или номер) активной
   auto-update-check [on|off|toggle]
                                 показать или переключить авто-проверку обновлений
   update-ipset                  скачать lists\ipset-all.txt из репозитория Flowseal
@@ -63,7 +72,14 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   self-rollback                 вернуть прежнюю версию zapretctl
   test [-all] [-dpi] [-init 5s] [-timeout 5s] [-workers 8] [-host ХОСТ] [ИМЯ...]
                                 standard — проверка utils\targets.txt, -dpi — DPI checkers
-  diagnose                      неразрушающая диагностика (службы, конфликты, hosts, DNS)
+  diagnose                      неразрушающая диагностика
+  clear-discord-cache           очистить кэш Discord всех каналов (закрыв запущенный
+                                Discord)
+  remove-windivert              остановить и удалить службу WinDivert, если winws.exe
+                                не запущен (нужен админ)
+  remove-conflicts              удалить конкурирующие обходы: GoodbyDPI,
+                                discordfix_zapret, winws1/winws2 (нужен админ)
+  enable-timestamps             включить TCP timestamps (нужен админ) (службы, конфликты, hosts, DNS)
   gui                           открыть графическое окно WebView2 (без TCP-портов)
   setup [ПАПКА]                 первая настройка: скачать последний релиз
                                 zapret-discord-youtube в ПАПКУ (по умолчанию
@@ -115,6 +131,16 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	// Исправления диагностики не зависят от дистрибутива.
+	if len(args) == 1 {
+		if kind, ok := diagFixCommands[args[0]]; ok {
+			if err := runDiagFix(kind); err != nil {
+				fatal(err)
+			}
+			return
+		}
 	}
 
 	layout, err := zapret.FindRoot(*rootFlag)
@@ -190,6 +216,10 @@ func main() {
 		err = cmdGameFilter(layout, rest)
 	case "ipset-filter":
 		err = cmdIpsetFilter(layout, rest)
+	case "youtube-ws":
+		err = cmdYouTubeWS(layout, rest)
+	case "fakes":
+		err = cmdFakes(layout, rest)
 	case "auto-update-check":
 		err = cmdAutoUpdateCheck(layout, rest)
 	case "update-ipset":
@@ -406,20 +436,123 @@ func cmdInstall(l zapret.Layout, rest []string) error {
 }
 
 func cmdGameFilter(l zapret.Layout, rest []string) error {
-	if len(rest) == 0 {
-		tcp, udp, status := l.GameFilter()
-		fmt.Printf("Game Filter: %s (TCP %s, UDP %s)\n", status, tcp, udp)
-		return nil
-	}
-	if len(rest) != 1 {
-		return errors.New("использование: zapretctl game-filter [off|all|tcp|udp]")
-	}
-	if err := l.SetGameFilter(rest[0]); err != nil {
+	fs := flag.NewFlagSet("game-filter", flag.ContinueOnError)
+	tcp := fs.String("tcp", "", "диапазон портов TCP, например 1024-1934,1936-65535 (пусто — не менять)")
+	udp := fs.String("udp", "", "диапазон портов UDP (пусто — не менять)")
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
+	mode := strings.ToLower(fs.Arg(0))
+	if fs.NArg() > 1 {
+		return errors.New("использование: zapretctl game-filter [-tcp ДИАПАЗОН] [-udp ДИАПАЗОН] [off|all|tcp|udp]")
+	}
+	if *tcp != "" || *udp != "" {
+		if *tcp == "" || *udp == "" {
+			curTCP, curUDP := l.GameFilterRanges()
+			if *tcp == "" {
+				*tcp = curTCP
+			}
+			if *udp == "" {
+				*udp = curUDP
+			}
+		}
+		if err := l.SetGameFilterPorts(*tcp, *udp); err != nil {
+			return err
+		}
+	}
+	switch mode {
+	case "", "off", "all", "tcp", "udp":
+		if mode != "" {
+			if err := l.SetGameFilter(mode); err != nil {
+				return err
+			}
+		}
+	default:
+		return fmt.Errorf("неизвестный режим Game Filter %q (допустимо: off, all, tcp, udp)", mode)
+	}
 	_, _, status := l.GameFilter()
-	fmt.Printf("Game Filter: %s\nПерезапустите zapret (zapretctl stop, затем run/install), чтобы применить.\n", status)
+	tcpRange, udpRange := l.GameFilterRanges()
+	fmt.Printf("Game Filter: %s\nДиапазоны портов: TCP %s, UDP %s\n", status, tcpRange, udpRange)
+	if mode != "" || *tcp != "" || *udp != "" {
+		fmt.Println("Перезапустите zapret (zapretctl stop, затем run/install), чтобы применить.")
+	}
 	return nil
+}
+
+// cmdYouTubeWS показывает или переключает режим YouTube WS (2.x).
+func cmdYouTubeWS(l zapret.Layout, rest []string) error {
+	usage := "использование: zapretctl youtube-ws [" + strings.Join(zapret.YouTubeWSModes, "|") + "]"
+	if len(rest) > 1 {
+		return errors.New(usage)
+	}
+	if len(rest) == 1 {
+		if err := l.SetYouTubeWS(rest[0]); err != nil {
+			return err
+		}
+		fmt.Printf("YouTube WS: %s\nПерезапустите zapret, чтобы применить.\n", l.YouTubeWSMode())
+		return nil
+	}
+	mode := l.YouTubeWSMode()
+	if mode == "" {
+		mode = "доступен только в zapret 2.x"
+	}
+	fmt.Printf("YouTube WS: %s\n", mode)
+	if l.IsV2() {
+		fmt.Println("Режимы: " + strings.Join(zapret.YouTubeWSModes, ", "))
+	}
+	return nil
+}
+
+// cmdFakes показывает заготовки пакетов или заменяет активную заготовку для
+// Discord / Game Filter — как «Replace Active Fakes» в service.bat.
+func cmdFakes(l zapret.Layout, rest []string) error {
+	usage := "использование: zapretctl fakes [discord|game ИМЯ]"
+	info, err := fakes.List(l.Bin)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 {
+		if len(info.Files) == 0 {
+			fmt.Printf("В %s нет заготовок *.bin.\n", l.Bin)
+		} else {
+			fmt.Printf("Заготовки в %s:\n", l.Bin)
+			for i, f := range info.Files {
+				fmt.Printf("  %2d. %-36s %5d байт\n", i+1, f.Name, f.Size)
+			}
+		}
+		for _, kind := range []fakes.Kind{fakes.Discord, fakes.Game} {
+			fmt.Printf("Активна для %s: %s\n", fakes.Names[kind], activeFake(info.Active[kind]))
+		}
+		fmt.Println("Заменить: zapretctl fakes discord|game ИМЯ_ИЛИ_НОМЕР")
+		return nil
+	}
+	if len(rest) != 2 {
+		return errors.New(usage)
+	}
+	kind := fakes.Kind(strings.ToLower(rest[0]))
+	if kind != fakes.Discord && kind != fakes.Game {
+		return errors.New(usage)
+	}
+	name := rest[1]
+	if n, err := strconv.Atoi(name); err == nil {
+		if n < 1 || n > len(info.Files) {
+			return fmt.Errorf("нет заготовки с номером %d", n)
+		}
+		name = info.Files[n-1].Name
+	}
+	active, err := fakes.Set(l.Bin, kind, name)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Для %s теперь активна заготовка %s. Перезапустите zapret, чтобы применить.\n", fakes.Names[kind], active)
+	return nil
+}
+
+func activeFake(name string) string {
+	if name == "" {
+		return "не совпадает ни с одной заготовкой"
+	}
+	return name
 }
 
 func cmdIpsetFilter(l zapret.Layout, rest []string) error {
@@ -772,6 +905,28 @@ func cmdDiagnose(l zapret.Layout) error {
 			fmt.Printf("         %s\n", c.Link)
 		}
 	}
+	return nil
+}
+
+// diagFixCommands — исправления из диагностики, доступные без дистрибутива;
+// значение — имя действия для diag.Fix. В GUI те же действия — кнопки на
+// вкладке «Диагностика».
+var diagFixCommands = map[string]string{
+	"clear-discord-cache": "clear-discord-cache",
+	"remove-windivert":    "delete-windivert",
+	"remove-conflicts":    "remove-conflicts",
+	"enable-timestamps":   "enable-timestamps",
+}
+
+func runDiagFix(kind string) error {
+	message, err := diag.Fix(kind)
+	if errors.Is(err, diag.ErrNeedAdmin) {
+		return fmt.Errorf("%w — перезапустите консоль от имени администратора", err)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println(message)
 	return nil
 }
 

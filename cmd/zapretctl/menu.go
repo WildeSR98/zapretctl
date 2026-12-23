@@ -29,6 +29,10 @@ func runMenu(l zapret.Layout) {
 		if l.AutoUpdateCheckEnabled() {
 			auto = "enabled"
 		}
+		youtubeWS := l.YouTubeWSMode()
+		if youtubeWS == "" {
+			youtubeWS = "недоступен"
+		}
 		fmt.Println()
 		fmt.Printf("  ZAPRET SERVICE MANAGER v%s (zapretctl)\n", version)
 		fmt.Println("  ----------------------------------------")
@@ -41,16 +45,17 @@ func runMenu(l zapret.Layout) {
 		fmt.Printf("      4. Game Filter          [%s]\n", gameStatus)
 		fmt.Printf("      5. IPSet Filter         [%s]\n", l.IpsetStatus())
 		fmt.Printf("      6. Auto-Update Check    [%s]\n", auto)
+		fmt.Printf("      7. YouTube WS           [%s]\n", youtubeWS)
 		fmt.Println("  :: ОБНОВЛЕНИЯ")
-		fmt.Println("      7. Обновить IPSet List")
-		fmt.Println("      8. Обновить Hosts File")
-		fmt.Println("      9. Проверить обновления")
+		fmt.Println("      8. Обновить IPSet List")
+		fmt.Println("      9. Обновить Hosts File")
+		fmt.Println("     10. Проверить обновления")
 		fmt.Println("  :: ИНСТРУМЕНТЫ")
-		fmt.Println("     10. Запустить тесты")
+		fmt.Println("     11. Запустить тесты")
 		fmt.Println("  ----------------------------------------")
 		fmt.Println("      0. Выход")
 
-		choice, ok := readLine(in, "  Выберите пункт (0-10): ")
+		choice, ok := readLine(in, "  Выберите пункт (0-11): ")
 		if !ok {
 			return
 		}
@@ -94,10 +99,12 @@ func runMenu(l zapret.Layout) {
 				fmt.Println("  Auto-Update Check: disabled")
 			}
 		case "7":
+			menuYouTubeWS(in, l)
+		case "8":
 			if err := cmdUpdateIpset(l); err != nil {
 				fmt.Println("  ошибка:", err)
 			}
-		case "8":
+		case "9":
 			ans, ok := readLine(in, "  Автоматически обновить блок в hosts? (y/N, Enter — только скачать): ")
 			if !ok {
 				continue
@@ -106,9 +113,9 @@ func runMenu(l zapret.Layout) {
 			if err := runUpdateHosts(l, apply); err != nil {
 				fmt.Println("  ошибка:", err)
 			}
-		case "9":
-			menuCheckUpdates(in, l)
 		case "10":
+			menuCheckUpdates(in, l)
+		case "11":
 			menuRunTests(in, l)
 		default:
 			fmt.Println("  Неверный выбор.")
@@ -178,8 +185,14 @@ func menuGameFilter(in *bufio.Reader, l zapret.Layout) {
 	fmt.Println("    1. TCP и UDP")
 	fmt.Println("    2. Только TCP")
 	fmt.Println("    3. Только UDP")
+	tcpRange, udpRange := l.GameFilterRanges()
+	fmt.Printf("    4. Диапазоны портов (TCP %s, UDP %s)\n", tcpRange, udpRange)
 	line, ok := readLine(in, "  Выберите режим (Enter — отмена): ")
 	if !ok || line == "" {
+		return
+	}
+	if line == "4" {
+		menuGameFilterPorts(in, l)
 		return
 	}
 	mode := map[string]string{"0": "off", "1": "all", "2": "tcp", "3": "udp"}[line]
@@ -193,6 +206,56 @@ func menuGameFilter(in *bufio.Reader, l zapret.Layout) {
 	}
 	_, _, status := l.GameFilter()
 	fmt.Printf("  Game Filter: %s (перезапустите zapret, чтобы применить)\n", status)
+}
+
+// menuGameFilterPorts задаёт диапазоны портов Game Filter; Enter оставляет
+// текущее значение — как «Change port range» в service.bat.
+func menuGameFilterPorts(in *bufio.Reader, l zapret.Layout) {
+	tcpRange, udpRange := l.GameFilterRanges()
+	line, ok := readLine(in, fmt.Sprintf("  Порты TCP, например 1024-1934,1936-65535 (Enter — оставить %s): ", tcpRange))
+	if !ok {
+		return
+	}
+	if line != "" {
+		tcpRange = line
+	}
+	line, ok = readLine(in, fmt.Sprintf("  Порты UDP (Enter — оставить %s): ", udpRange))
+	if !ok {
+		return
+	}
+	if line != "" {
+		udpRange = line
+	}
+	if err := l.SetGameFilterPorts(tcpRange, udpRange); err != nil {
+		fmt.Println("  ошибка:", err)
+		return
+	}
+	fmt.Println("  Диапазоны портов сохранены (перезапустите zapret, чтобы применить)")
+}
+
+func menuYouTubeWS(in *bufio.Reader, l zapret.Layout) {
+	current := l.YouTubeWSMode()
+	for i, m := range zapret.YouTubeWSModes {
+		mark := " "
+		if m == current {
+			mark = "*"
+		}
+		fmt.Printf("  %2d. %s %s\n", i+1, mark, m)
+	}
+	line, ok := readLine(in, "  Номер режима (Enter — отмена): ")
+	if !ok || line == "" {
+		return
+	}
+	n, err := strconv.Atoi(line)
+	if err != nil || n < 1 || n > len(zapret.YouTubeWSModes) {
+		fmt.Println("  Неверный выбор.")
+		return
+	}
+	if err := l.SetYouTubeWS(zapret.YouTubeWSModes[n-1]); err != nil {
+		fmt.Println("  ошибка:", err)
+		return
+	}
+	fmt.Printf("  YouTube WS: %s (перезапустите zapret, чтобы применить)\n", l.YouTubeWSMode())
 }
 
 func menuCheckUpdates(in *bufio.Reader, l zapret.Layout) {

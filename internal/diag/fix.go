@@ -11,17 +11,19 @@ import (
 	"zapretctl/internal/winproc"
 	"zapretctl/internal/winservice"
 	"zapretctl/internal/winws"
-	"zapretctl/internal/zapret"
 )
 
 var conflictServices = []string{"goodbyedpi", "discordfix_zapret", "winws1", "winws2"}
 
-// Fix выполняет явно выбранное пользователем исправление. Все действия требуют
-// прав администратора. kind: delete-windivert, remove-conflicts,
-// enable-timestamps, clear-discord-cache.
-func Fix(layout zapret.Layout, kind string) (string, error) {
-	if !winservice.IsElevated() {
-		return "", errors.New("требуются права администратора")
+// ErrNeedAdmin — действие требует прав администратора.
+var ErrNeedAdmin = errors.New("требуются права администратора")
+
+// Fix выполняет явно выбранное пользователем исправление. kind:
+// delete-windivert, remove-conflicts, enable-timestamps (нужен администратор)
+// или clear-discord-cache (хватает прав пользователя).
+func Fix(kind string) (string, error) {
+	if kind != "clear-discord-cache" && !winservice.IsElevated() {
+		return "", ErrNeedAdmin
 	}
 	switch kind {
 	case "delete-windivert":
@@ -62,28 +64,66 @@ func Fix(layout zapret.Layout, kind string) (string, error) {
 		}
 		return "TCP timestamps включены.", nil
 	case "clear-discord-cache":
-		base := filepath.Join(os.Getenv("APPDATA"), "discord")
-		if os.Getenv("APPDATA") == "" {
-			return "", errors.New("APPDATA не задан")
-		}
-		removed := 0
-		for _, sub := range []string{"Cache", "Code Cache", "GPUCache"} {
-			p := filepath.Join(base, sub)
-			if _, err := os.Stat(p); err != nil {
-				continue
-			}
-			if err := os.RemoveAll(p); err != nil {
-				return "", fmt.Errorf("очистка %s: %w", p, err)
-			}
-			removed++
-		}
-		if removed == 0 {
-			return "Каталоги кэша Discord не найдены.", nil
-		}
-		return fmt.Sprintf("Очищено каталогов кэша Discord: %d. Если Discord был запущен, перезапустите его.", removed), nil
+		return clearDiscordCache()
 	default:
 		return "", fmt.Errorf("неизвестное действие диагностики %q", kind)
 	}
+}
+
+// discordFlavours — каналы Discord, как в диагностике service.bat.
+var discordFlavours = []struct{ exe, dir string }{
+	{"Discord.exe", "discord"},
+	{"DiscordPTB.exe", "discordptb"},
+	{"DiscordCanary.exe", "discordcanary"},
+	{"DiscordDevelopment.exe", "discorddevelopment"},
+}
+
+// clearDiscordCache удаляет Cache, Code Cache и GPUCache всех установленных
+// каналов Discord, предварительно закрыв запущенный Discord, — как
+// :clear_discord_cache в service.bat.
+func clearDiscordCache() (string, error) {
+	appData := os.Getenv("APPDATA")
+	if appData == "" {
+		return "", errors.New("APPDATA не задан")
+	}
+	var cleared, closed []string
+	for _, f := range discordFlavours {
+		base := filepath.Join(appData, f.dir)
+		if st, err := os.Stat(base); err != nil || !st.IsDir() {
+			continue
+		}
+		var caches []string
+		for _, sub := range []string{"Cache", "Code Cache", "GPUCache"} {
+			if _, err := os.Stat(filepath.Join(base, sub)); err == nil {
+				caches = append(caches, sub)
+			}
+		}
+		if len(caches) == 0 {
+			continue
+		}
+		// Пока Discord работает, файлы кэша могут быть заняты.
+		if processRunning(f.exe) {
+			out, err := winproc.Hide(exec.Command("taskkill", "/IM", f.exe, "/F")).CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("не удалось закрыть %s: %w: %s", f.exe, err, strings.TrimSpace(string(out)))
+			}
+			closed = append(closed, f.exe)
+		}
+		for _, sub := range caches {
+			if err := os.RemoveAll(filepath.Join(base, sub)); err != nil {
+				return "", fmt.Errorf("очистка %s: %w", filepath.Join(base, sub), err)
+			}
+		}
+		cleared = append(cleared, f.dir)
+	}
+	if len(cleared) == 0 {
+		return "Каталоги кэша Discord не найдены.", nil
+	}
+	message := "Очищен кэш Discord: " + strings.Join(cleared, ", ") + "."
+	if len(closed) > 0 {
+		message += " Запущенный Discord (" + strings.Join(closed, ", ") + ") был закрыт — запустите его заново."
+	}
+	return message, nil
 }
 
 func scRun(args ...string) (string, error) {

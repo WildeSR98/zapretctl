@@ -28,6 +28,10 @@ const state = {
 
 const TAB_ORDER = ["home", "strategies", "tests", "sites", "updates", "diagnostics"];
 
+// Поля, которые пользователь поменял, но ещё не применил: опрос статуса
+// (раз в 3 секунды) их не перезаписывает.
+const editedFields = new Set();
+
 let settingsTimer = null;
 function currentUISettings() {
   const base = state.settings || {};
@@ -252,6 +256,10 @@ function applyStatus(st) {
   else if (g.udp === full) gfMode = "udp";
   document.querySelectorAll("#gfButtons button").forEach((b) => b.classList.toggle("active", b.dataset.gf === gfMode));
   $("gfStatus").textContent = g.status || gfMode;
+  for (const [id, value] of [["gfTcp", g.rangeTCP], ["gfUdp", g.rangeUDP]]) {
+    if (!editedFields.has(id)) $(id).value = value || "";
+  }
+  renderYouTubeWS(st.filters.youtubeWS);
   $("ipsetStatus").textContent = st.filters.ipset;
   $("autoStatus").textContent = st.filters.autoUpdate ? "enabled" : "disabled";
   const updIpset = $("updIpset");
@@ -331,6 +339,30 @@ function serviceRunning() {
   return !!(z && z.installed && !z.error && z.state !== "STOPPED");
 }
 
+/* ---------- YouTube WS ---------- */
+
+const YT_WS_MODES = [
+  ["disabled", "disabled — выключено"],
+  ["ws-fake", "ws-fake — fake + multidisorder"],
+  ["ws-disorder", "ws-disorder — multidisorder (по умолчанию)"],
+  ["ws-disorder2", "ws-disorder2 — multidisorder, другие позиции"],
+];
+
+// mode пуст в сборке 1.x — там панели нет.
+function renderYouTubeWS(mode) {
+  $("ytwsPanel").classList.toggle("hidden", !mode);
+  if (!mode) return;
+  const modes = YT_WS_MODES.some(([m]) => m === mode) ? YT_WS_MODES : [[mode, mode], ...YT_WS_MODES];
+  const sel = $("ytwsMode");
+  // Список пересобирается, только когда он меняется, — иначе слетал бы выбор.
+  const key = modes.map(([m]) => m).join(",");
+  if (sel.dataset.modes !== key) {
+    sel.innerHTML = modes.map(([m, label]) => `<option value="${escAttr(m)}">${esc(label)}</option>`).join("");
+    sel.dataset.modes = key;
+  }
+  if (!editedFields.has("ytwsMode")) sel.value = mode;
+}
+
 /* ---------- strategies ---------- */
 
 async function loadStrategies() {
@@ -408,6 +440,39 @@ function selectStrategy(name) {
   $("mainStrategy").value = name;
   renderStrategyList();
   loadPreview(name);
+}
+
+/* ---------- active fakes ---------- */
+
+function renderFakes(info) {
+  const active = info.active || {};
+  const none = "не совпадает ни с одной заготовкой";
+  $("fakeDiscord").textContent = active.discord || none;
+  $("fakeGame").textContent = active.game || none;
+  const el = $("fakeList");
+  if (!info.files || !info.files.length) {
+    el.innerHTML = '<span class="muted small">В bin\\ нет заготовок *.bin.</span>';
+    return;
+  }
+  el.innerHTML = info.files.map((f) => {
+    const tags = ["discord", "game"].filter((k) => active[k] === f.name)
+      .map((k) => `<span class="pill ok">${k === "discord" ? "Discord" : "Game"}</span>`).join(" ");
+    return `<div class="fake-row ${tags ? "active" : ""}">
+      <span class="mono small fake-name" title="${escAttr(f.name)}">${esc(f.name)}</span>
+      ${tags}
+      <span class="muted small">${f.size} байт</span>
+      <button class="btn small" data-fake-kind="discord" data-fake-name="${escAttr(f.name)}">Для Discord</button>
+      <button class="btn small" data-fake-kind="game" data-fake-name="${escAttr(f.name)}">Для Game</button>
+    </div>`;
+  }).join("");
+}
+
+async function refreshFakes() {
+  try {
+    renderFakes(await api("fakes"));
+  } catch (e) {
+    $("fakeList").innerHTML = '<span class="muted small">Не удалось получить список заготовок.</span>';
+  }
 }
 
 /* ---------- tests ---------- */
@@ -555,7 +620,7 @@ function renderDiagnostics(checks) {
       <div class="diag-icon ${esc(c.status)}">${icons[c.status] || "?"}</div>
       <div>
         <div class="diag-title">${esc(c.title)}</div>
-        <div class="diag-detail">${esc(c.detail || "")}${c.link ? ` <a href="#" data-link="${escAttr(c.link)}">подробнее</a>` : ""}${c.action ? ` <button class="btn small" data-diag-action="${escAttr(c.action)}">${c.action === "delete-windivert" ? "Удалить WinDivert" : c.action === "remove-conflicts" ? "Удалить конфликтующие службы" : esc(c.action)}</button>` : ""}</div>
+        <div class="diag-detail">${esc(c.detail || "")}${c.link ? ` <a href="#" data-link="${escAttr(c.link)}">подробнее</a>` : ""}${c.action ? ` <button class="btn small" data-diag-action="${escAttr(c.action)}">${esc((DIAG_FIX[c.action] || {}).label || c.action)}</button>` : ""}</div>
       </div>
     </div>`).join("");
   el.querySelectorAll("a[data-link]").forEach((a) => {
@@ -565,14 +630,7 @@ function renderDiagnostics(checks) {
     });
   });
   el.querySelectorAll("button[data-diag-action]").forEach((b) => {
-    b.addEventListener("click", () => {
-      const kind = b.dataset.diagAction;
-      if (kind === "delete-windivert") {
-        confirmDiagFix(kind, "Удалить службу WinDivert?", "Служба WinDivert будет остановлена и удалена. Делайте это только если winws.exe не запущен и драйвер не использует другая программа. Продолжить?");
-      } else if (kind === "remove-conflicts") {
-        confirmDiagFix(kind, "Удалить конфликтующие службы?", "Будут остановлены и удалены службы GoodbyeDPI / discordfix_zapret / winws1 / winws2, если они установлены. Продолжить?");
-      }
-    });
+    b.addEventListener("click", () => confirmDiagFix(b.dataset.diagAction));
   });
 }
 
@@ -701,10 +759,38 @@ async function showWinwsLog() {
   }
 }
 
-function confirmDiagFix(kind, title, text) {
+/* Исправления диагностики: надпись кнопки в строке проверки и текст
+   подтверждения. В CLI те же действия — команды clear-discord-cache,
+   remove-windivert, remove-conflicts, enable-timestamps. */
+const DIAG_FIX = {
+  "delete-windivert": {
+    label: "Удалить WinDivert",
+    title: "Удалить службу WinDivert?",
+    text: "Служба WinDivert будет остановлена и удалена. Делайте это только если winws.exe не запущен и драйвер не использует другая программа. Продолжить?",
+  },
+  "remove-conflicts": {
+    label: "Удалить конфликтующие службы",
+    title: "Удалить конфликтующие службы?",
+    text: "Будут остановлены и удалены службы GoodbyeDPI / discordfix_zapret / winws1 / winws2, если они установлены. Продолжить?",
+  },
+  "enable-timestamps": {
+    label: "Включить TCP timestamps",
+    title: "Включить TCP timestamps?",
+    text: "Будет выполнена команда netsh interface tcp set global timestamps=enabled. Продолжить?",
+  },
+  "clear-discord-cache": {
+    label: "Очистить кэш Discord",
+    title: "Очистить кэш Discord?",
+    text: "Запущенный Discord будет закрыт. У всех каналов Discord (Stable, PTB, Canary, Development) будут удалены Cache, Code Cache и GPUCache. Продолжить?",
+  },
+};
+
+function confirmDiagFix(kind) {
+  const fix = DIAG_FIX[kind];
+  if (!fix) return;
   openModal({
-    title,
-    text,
+    title: fix.title,
+    text: fix.text,
     okText: "Выполнить",
     cancelText: "Отмена",
     onOk: () => { startAction({ type: "diag-fix", value: kind }); },
@@ -813,6 +899,7 @@ function switchTab(tab) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + tab));
   $("pageTitle").textContent = PAGE_TITLES[tab] || tab;
+  if (tab === "strategies") refreshFakes();
   if (tab === "tests") refreshReports();
   if (tab === "sites") { refreshAutoHistory(); refreshStatus(false); }
   if (tab === "updates") refreshStatus(false);
@@ -901,6 +988,30 @@ function wireEvents() {
     } catch (e) { handleError(e); }
   });
 
+  for (const id of ["gfTcp", "gfUdp"]) $(id).addEventListener("input", () => editedFields.add(id));
+  $("ytwsMode").addEventListener("change", () => editedFields.add("ytwsMode"));
+  $("btnGfPorts").addEventListener("click", async () => {
+    const g = (state.status && state.status.filters.game) || {};
+    try {
+      await api("set-filter", {
+        kind: "game-ports",
+        tcp: $("gfTcp").value.trim() || g.rangeTCP || "",
+        udp: $("gfUdp").value.trim() || g.rangeUDP || "",
+      });
+      for (const id of ["gfTcp", "gfUdp"]) editedFields.delete(id);
+      toast("Диапазоны портов Game Filter сохранены. Перезапустите zapret.", "ok");
+      await refreshStatus(false);
+    } catch (e) { handleError(e); }
+  });
+  $("btnYtwsApply").addEventListener("click", async () => {
+    try {
+      await api("set-filter", { kind: "youtube-ws", value: $("ytwsMode").value });
+      editedFields.delete("ytwsMode");
+      toast("YouTube WS: " + $("ytwsMode").value + ". Перезапустите zapret.", "ok");
+      await refreshStatus(false);
+    } catch (e) { handleError(e); }
+  });
+
   $("btnOpenLogs").addEventListener("click", () => api("open-folder", { which: "logs" }).catch(handleError));
   $("btnShowLog").addEventListener("click", showWinwsLog);
   $("btnOpenReports").addEventListener("click", () => api("open-folder", { which: "reports" }).catch(handleError));
@@ -908,6 +1019,15 @@ function wireEvents() {
   $("btnOpenRoot").addEventListener("click", () => api("open-folder", { which: "root" }).catch(handleError));
 
   $("strategySearch").addEventListener("input", renderStrategyList);
+  $("fakeList").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-fake-name]");
+    if (!btn) return;
+    const label = btn.dataset.fakeKind === "discord" ? "Discord" : "Game Filter";
+    try {
+      renderFakes(await api("set-fake", { kind: btn.dataset.fakeKind, value: btn.dataset.fakeName }));
+      toast("Заготовка " + btn.dataset.fakeName + " теперь активна для " + label + ". Перезапустите zapret.", "ok");
+    } catch (e) { handleError(e); }
+  });
 
   $("testModeButtons").addEventListener("click", (ev) => {
     const btn = ev.target.closest("button[data-mode]");
@@ -1068,12 +1188,8 @@ function wireEvents() {
   });
 
   $("btnDiagnose").addEventListener("click", runDiagnose);
-  $("btnFixTimestamps").addEventListener("click", () => {
-    confirmDiagFix("enable-timestamps", "Включить TCP timestamps?", "Будет выполнена команда netsh interface tcp set global timestamps=enabled. Продолжить?");
-  });
-  $("btnClearDiscord").addEventListener("click", () => {
-    confirmDiagFix("clear-discord-cache", "Очистить кэш Discord?", "Будут удалены Cache, Code Cache и GPUCache в %APPDATA%\\discord. Discord лучше закрыть. Продолжить?");
-  });
+  $("btnFixTimestamps").addEventListener("click", () => confirmDiagFix("enable-timestamps"));
+  $("btnClearDiscord").addEventListener("click", () => confirmDiagFix("clear-discord-cache"));
   $("btnSaveDiag").addEventListener("click", async () => {
     try {
       const r = await api("save-diagnostics");

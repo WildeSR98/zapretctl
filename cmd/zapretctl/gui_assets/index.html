@@ -120,7 +120,12 @@
             <button data-gf="tcp">TCP</button>
             <button data-gf="udp">UDP</button>
           </div>
-          <p class="hint">Расширяет обход на порты 1024–65535. Применяется после перезапуска zapret.</p>
+          <p class="hint">Расширяет обход на порты из диапазонов ниже (по умолчанию 1024–65535; можно задать свои, например <code>1024-1934,1936-65535</code>). Применяется после перезапуска zapret.</p>
+          <div class="row" style="margin-top:8px">
+            <label class="muted small">TCP <input type="text" id="gfTcp" class="ports" spellcheck="false"></label>
+            <label class="muted small">UDP <input type="text" id="gfUdp" class="ports" spellcheck="false"></label>
+            <button id="btnGfPorts" class="btn small">Задать порты</button>
+          </div>
         </div>
         <div class="panel" style="margin-bottom:0">
           <h3>IPSet Filter</h3>
@@ -134,6 +139,15 @@
           <button id="btnAutoToggle" class="btn small">Переключить</button>
           <p class="hint">При включённой опции <b>запуск из консоли</b> (<code>run</code>) мягко проверяет новую версию на GitHub.</p>
         </div>
+      </div>
+
+      <div class="panel hidden" id="ytwsPanel">
+        <h3>YouTube WS <span class="muted small" style="font-weight:400">— обход для WebSocket-соединений YouTube (googlevideo.com); если видео не открывается, попробуйте другой режим</span></h3>
+        <div class="row">
+          <select id="ytwsMode" class="grow" style="max-width:340px"></select>
+          <button id="btnYtwsApply" class="btn">Применить</button>
+        </div>
+        <p class="hint">Режим по умолчанию — <code>ws-disorder</code>. Применяется после перезапуска zapret.</p>
       </div>
 
       <div class="panel" style="margin-top:14px">
@@ -162,6 +176,13 @@
         <h2>Аргументы winws.exe</h2>
         <div class="muted small" id="argsName" style="margin-bottom:8px">Выберите стратегию в списке выше</div>
         <pre class="args" id="argsPreview">—</pre>
+      </div>
+      <div class="panel">
+        <h2>Заготовки пакетов (Active Fakes)</h2>
+        <div class="kv"><span class="muted">Активна для Discord UDP</span><b id="fakeDiscord">—</b></div>
+        <div class="kv"><span class="muted">Активна для Game Filter UDP</span><b id="fakeGame">—</b></div>
+        <p class="hint" style="margin-top:8px">Стратегии подставляют <code>bin\ACTIVE_DISCORD_UDP.bin</code> и <code>bin\ACTIVE_GAME_UDP.bin</code>. Здесь видно, какая заготовка совпадает с ними по SHA-256, и можно заменить их другой заготовкой. Применяется после перезапуска zapret.</p>
+        <div id="fakeList" class="fake-list"><span class="muted small">Загружаю…</span></div>
       </div>
     </section>
 
@@ -299,7 +320,7 @@
           <button id="btnFixTimestamps" class="btn small">Включить TCP timestamps</button>
           <button id="btnClearDiscord" class="btn small">Очистить кэш Discord</button>
         </div>
-        <p class="hint">Кнопки исправлений выполняются только по нажатию и требуют прав администратора. «Очистить кэш Discord» удаляет только Cache / Code Cache / GPUCache.</p>
+        <p class="hint">Кнопки исправлений выполняются только по нажатию; кроме очистки кэша Discord, они требуют прав администратора. «Очистить кэш Discord» закрывает запущенный Discord и удаляет только Cache / Code Cache / GPUCache.</p>
         <div id="diagList" class="diag-list"></div>
       </div>
     </section>

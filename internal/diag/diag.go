@@ -4,6 +4,7 @@
 package diag
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -58,6 +59,17 @@ func Run(layout zapret.Layout) []Check {
 		add("proxy", "Системный прокси", "ok", "системный прокси выключен", "")
 	}
 
+	// В service.bat timestamps включаются молча; здесь только предупреждение,
+	// включает кнопка «Включить TCP timestamps».
+	if enabled, err := tcpTimestampsEnabled(); err != nil {
+		add("tcp-timestamps", "TCP timestamps", "warn", "не удалось проверить: "+err.Error(), "")
+	} else if enabled {
+		add("tcp-timestamps", "TCP timestamps", "ok", "TCP timestamps включены", "")
+	} else {
+		add("tcp-timestamps", "TCP timestamps", "warn", "TCP timestamps выключены — без них часть стратегий работает хуже", "")
+		out[len(out)-1].Action = "enable-timestamps"
+	}
+
 	if processRunning("AdguardSvc.exe") {
 		add("adguard", "Adguard", "fail", "процесс AdguardSvc.exe найден — может мешать Discord", "https://github.com/Flowseal/zapret-discord-youtube/issues/417")
 	} else {
@@ -90,7 +102,18 @@ func Run(layout zapret.Layout) []Check {
 	if found := matchingServices(services, func(n string) bool { return strings.Contains(n, "smartbyte") }); len(found) > 0 {
 		add("smartbyte", "SmartByte", "fail", "службы SmartByte найдены: "+strings.Join(found, ", ")+" — конфликтуют с zapret", "")
 	} else {
-		add("smartbyte", "SmartByte", "ok", "службы не найдены", "")
+		add("smartbyte", "SmartByte", "ok", "службы SmartByte не найдены", "")
+	}
+
+	if hasCyrillic(layout.Root) {
+		add("cyrillic-path", "Кириллица в пути", "warn", "путь содержит кириллицу: "+layout.Root+". Если обход не работает, перенесите zapret в каталог без неё, например C:\\zapret", "")
+	} else {
+		add("cyrillic-path", "Кириллица в пути", "ok", "в пути нет кириллицы", "")
+	}
+	if oneDrive := os.Getenv("OneDrive"); oneDrive != "" && underDir(layout.Root, oneDrive) {
+		add("onedrive", "OneDrive", "fail", "zapret лежит в папке OneDrive ("+oneDrive+"). Если обход не работает, перенесите его в другой каталог, например C:\\zapret", "")
+	} else {
+		add("onedrive", "OneDrive", "ok", "папка OneDrive не используется", "")
 	}
 
 	if sysFiles, _ := filepath.Glob(filepath.Join(layout.Bin, "*.sys")); len(sysFiles) == 0 {
@@ -204,6 +227,41 @@ func processRunning(image string) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(image))
+}
+
+// tcpTimestampsEnabled читает состояние TCP timestamps из сценария
+// `netsh interface tcp dump`: его команды пишутся по-английски на любой
+// Windows, в отличие от вывода `netsh … show global`.
+func tcpTimestampsEnabled() (bool, error) {
+	out, err := winproc.Hide(exec.Command("netsh", "interface", "tcp", "dump")).Output()
+	if err != nil {
+		return false, fmt.Errorf("netsh: %w", err)
+	}
+	_, rest, found := strings.Cut(strings.ToLower(string(out)), "timestamps=")
+	if !found {
+		return false, errors.New("в выводе netsh нет параметра timestamps")
+	}
+	value := strings.TrimRight(strings.SplitN(rest, " ", 2)[0], "\r\n")
+	return value == "enabled", nil
+}
+
+// hasCyrillic сообщает, есть ли в пути русские буквы — как проверка
+// «Cyrillic path» в service.bat.
+func hasCyrillic(path string) bool {
+	for _, r := range path {
+		if (r >= 'а' && r <= 'я') || (r >= 'А' && r <= 'Я') || r == 'ё' || r == 'Ё' {
+			return true
+		}
+	}
+	return false
+}
+
+// underDir сообщает, что path лежит внутри dir (без учёта регистра).
+func underDir(path, dir string) bool {
+	normalize := func(p string) string {
+		return strings.ToLower(strings.TrimRight(p, `\/`) + `\`)
+	}
+	return strings.HasPrefix(normalize(path), normalize(dir))
 }
 
 // activeServices возвращает имена активных (запущенных) служб и драйверов —

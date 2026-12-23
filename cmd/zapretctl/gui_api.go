@@ -17,6 +17,7 @@ import (
 
 	"zapretctl/internal/appupdate"
 	"zapretctl/internal/diag"
+	"zapretctl/internal/fakes"
 	"zapretctl/internal/probe"
 	"zapretctl/internal/selfupdate"
 	"zapretctl/internal/settings"
@@ -215,6 +216,10 @@ func (a *guiApp) handle(method, payload string) string {
 		data, err = a.status()
 	case "strategies":
 		data, err = a.strategies()
+	case "fakes":
+		data, err = fakes.List(a.layout.Bin)
+	case "set-fake":
+		data, err = a.setFake(req)
 	case "dump":
 		data, err = a.dump(req.Name)
 	case "diagnose":
@@ -319,6 +324,8 @@ type guiReq struct {
 	// StopService — ручной запуск подтверждён: работающая служба останавливается.
 	StopService bool    `json:"stopService"`
 	Root        string  `json:"root"` // папка дистрибутива для первой настройки
+	TCP         string  `json:"tcp"`  // диапазон портов Game Filter
+	UDP         string  `json:"udp"`
 	Init        float64 `json:"init"`
 	Timeout     float64 `json:"timeout"`
 	Workers     int     `json:"workers"`
@@ -347,10 +354,16 @@ func errJSON(code string, err error) string {
 
 func (a *guiApp) filtersStatus() map[string]any {
 	tcp, udp, gfStatus := a.layout.GameFilter()
+	tcpRange, udpRange := a.layout.GameFilterRanges()
 	return map[string]any{
-		"game":       map[string]any{"status": gfStatus, "tcp": tcp, "udp": udp},
+		"game": map[string]any{
+			"status": gfStatus, "tcp": tcp, "udp": udp,
+			"rangeTCP": tcpRange, "rangeUDP": udpRange,
+		},
 		"ipset":      a.layout.IpsetStatus(),
 		"autoUpdate": a.layout.AutoUpdateCheckEnabled(),
+		// Пусто в сборке 1.x — там YouTube WS нет.
+		"youtubeWS": a.layout.YouTubeWSMode(),
 	}
 }
 
@@ -614,10 +627,31 @@ func (a *guiApp) setFilter(req guiReq) (any, error) {
 		default:
 			return nil, fmt.Errorf("неизвестное значение %q", req.Value)
 		}
+	case "game-ports":
+		if err := l.SetGameFilterPorts(req.TCP, req.UDP); err != nil {
+			return nil, err
+		}
+	case "youtube-ws":
+		if err := l.SetYouTubeWS(req.Value); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("неизвестный фильтр %q", req.Kind)
 	}
 	return a.filtersStatus(), nil
+}
+
+// setFake заменяет активную заготовку для Discord или Game Filter и возвращает
+// новый список заготовок.
+func (a *guiApp) setFake(req guiReq) (any, error) {
+	kind := fakes.Kind(strings.ToLower(strings.TrimSpace(req.Kind)))
+	if kind != fakes.Discord && kind != fakes.Game {
+		return nil, fmt.Errorf("неизвестный тип заготовки %q (допустимо: discord, game)", req.Kind)
+	}
+	if _, err := fakes.Set(a.layout.Bin, kind, req.Value); err != nil {
+		return nil, err
+	}
+	return fakes.List(a.layout.Bin)
 }
 
 // serviceActive сообщает, установлена ли служба zapret и работает ли она
@@ -1315,7 +1349,7 @@ func (a *guiApp) diagFixAction(req guiReq) (any, error) {
 	}
 	kind := req.Value
 	return a.startJob("diag-fix", "Диагностика: исправление", func(ctx context.Context, j *guiJob) (any, error) {
-		msg, err := diag.Fix(a.layout, kind)
+		msg, err := diag.Fix(kind)
 		if err != nil {
 			return nil, err
 		}

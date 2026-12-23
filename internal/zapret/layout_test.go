@@ -191,6 +191,119 @@ func TestMigrateGameFilterRollback(t *testing.T) {
 	}
 }
 
+func TestValidatePortRanges(t *testing.T) {
+	valid := map[string]string{
+		"1024-65535":               "1024-65535",
+		" 1024-1934 , 1936-65535 ": "1024-1934,1936-65535",
+		"443":                      "443",
+		"1-1,65535":                "1-1,65535",
+	}
+	for in, want := range valid {
+		got, err := ValidatePortRanges(in)
+		if err != nil || got != want {
+			t.Errorf("%q: получено %q, %v; ожидалось %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "0", "012", "70000", "65536", "1024-", "-1024", "1024--1030", "2000-1000", "1024-1934,", "abc", "1024;1030"} {
+		if _, err := ValidatePortRanges(in); err == nil {
+			t.Errorf("%q должен отклоняться", in)
+		}
+	}
+}
+
+// TestGameFilterPorts: свои диапазоны портов сохраняются при смене режима,
+// некорректное значение в файле заменяется стандартным — как в service.bat.
+func TestGameFilterPorts(t *testing.T) {
+	l := tempLayout(t)
+	if err := os.WriteFile(filepath.Join(l.Bin, "winws2.exe"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// В сборке 1.x диапазонов нет.
+	if err := (Layout{Utils: l.Utils}).SetGameFilterPorts("1024-2000", "1024-65535"); err == nil {
+		t.Error("в 1.x должны отклоняться")
+	}
+	if err := l.SetGameFilterPorts(" 1024-1934,1936-65535 ", "1024-2000"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, st := l.GameFilter(); st != "disabled" {
+		t.Fatalf("режим без файла-флага должен остаться выключенным: %q", st)
+	}
+	if tcp, udp := l.GameFilterRanges(); tcp != "1024-1934,1936-65535" || udp != "1024-2000" {
+		t.Fatalf("диапазоны: %s / %s", tcp, udp)
+	}
+	if err := l.SetGameFilter("tcp"); err != nil {
+		t.Fatal(err)
+	}
+	tcp, udp, st := l.GameFilter()
+	if tcp != "1024-1934,1936-65535" || udp != NoPorts || st != "enabled (TCP)" {
+		t.Errorf("mode=tcp: %s / %s / %q", tcp, udp, st)
+	}
+	if err := l.SetGameFilter("all"); err != nil {
+		t.Fatal(err)
+	}
+	tcp, udp, _ = l.GameFilter()
+	if tcp != "1024-1934,1936-65535" || udp != "1024-2000" {
+		t.Errorf("диапазоны потерялись при смене режима: %s / %s", tcp, udp)
+	}
+	if err := l.SetGameFilterPorts("70000", "1024-2000"); err == nil {
+		t.Error("некорректный диапазон должен отклоняться")
+	}
+	// Некорректное значение в файле не ломает фильтр: берётся стандартное.
+	flagFile := filepath.Join(l.Utils, "game_filter.enabled")
+	if err := os.WriteFile(flagFile, []byte("mode=all\r\ntcp=99999\r\nudp=1024-3000\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tcp, udp, st := l.GameFilter(); tcp != FullPortRange || udp != "1024-3000" || st != "enabled (TCP and UDP)" {
+		t.Errorf("некорректные диапазоны в файле: %s / %s / %q", tcp, udp, st)
+	}
+}
+
+func TestYouTubeWSMode(t *testing.T) {
+	l := tempLayout(t)
+	if err := os.WriteFile(filepath.Join(l.Bin, "winws2.exe"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m := l.YouTubeWSMode(); m != "ws-disorder" {
+		t.Errorf("без файла: %q", m)
+	}
+	if err := l.SetYouTubeWS("WS-FAKE "); err != nil {
+		t.Fatal(err)
+	}
+	if m := l.YouTubeWSMode(); m != "ws-fake" {
+		t.Errorf("после записи: %q", m)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(l.Utils, "youtube_ws.enabled")); string(raw) != "mode=ws-fake\r\n" {
+		t.Errorf("файл: %q", raw)
+	}
+	for _, m := range YouTubeWSModes {
+		if err := l.SetYouTubeWS(m); err != nil {
+			t.Errorf("%s: %v", m, err)
+		}
+		if got := l.YouTubeWSMode(); got != m {
+			t.Errorf("%s: читается %q", m, got)
+		}
+	}
+	if err := l.SetYouTubeWS("bogus"); err == nil {
+		t.Error("неизвестный режим должен отклоняться")
+	}
+	// Файл без строки mode= — как в service.bat, выключено.
+	if err := os.WriteFile(filepath.Join(l.Utils, "youtube_ws.enabled"), []byte("\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m := l.YouTubeWSMode(); m != "disabled" {
+		t.Errorf("без mode=: %q", m)
+	}
+	if err := os.Remove(filepath.Join(l.Bin, "winws2.exe")); err != nil {
+		t.Fatal(err)
+	}
+	if m := l.YouTubeWSMode(); m != "" {
+		t.Errorf("в 1.x режима нет: %q", m)
+	}
+	if err := l.SetYouTubeWS("ws-fake"); err == nil {
+		t.Error("в 1.x должен отклоняться")
+	}
+}
+
 func TestV2Format(t *testing.T) {
 	l := tempLayout(t)
 	if l.IsV2() || l.WinwsPath() != filepath.Join(l.Bin, "winws.exe") {
@@ -206,7 +319,7 @@ func TestV2Format(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(l.Utils, "game_filter.enabled"))
-	if string(raw) != "mode=all\r\n" {
+	if string(raw) != "mode=all\r\ntcp=1024-65535\r\nudp=1024-65535\r\n" {
 		t.Errorf("файл Game Filter v2: %q", raw)
 	}
 	if tcp, udp, st := l.GameFilter(); tcp != FullPortRange || udp != FullPortRange || st == "disabled" {

@@ -64,8 +64,8 @@ type WindowOptions struct {
 	Height uint
 	IconId uint
 	Center bool
-	// Hidden creates the window without showing it; show it later with a
-	// ShowWindow call on the window handle.
+	// Hidden creates the window without showing it on screen; show it later
+	// with a ShowWindow call on the window handle.
 	Hidden bool
 }
 
@@ -346,16 +346,32 @@ func (w *webview) CreateWithOptions(opts WindowOptions) bool {
 	)
 	setWindowContext(w.hwnd, w)
 
+	var exStyle uintptr
 	if !opts.Hidden {
 		_, _, _ = w32.User32ShowWindow.Call(w.hwnd, w32.SWShow)
 		_, _, _ = w32.User32UpdateWindow.Call(w.hwnd)
 		_, _, _ = w32.User32SetFocus.Call(w.hwnd)
+	} else {
+		// A window that was never shown leaves WebView2 blank when it is shown
+		// later: the content windows are created visible only under a visible
+		// parent. So the window is shown minimized, without activation, and
+		// hidden again as soon as WebView2 is embedded. For that moment it is
+		// a tool window, so that the taskbar gets no button for it.
+		const toolWindow = 0x80                  // WS_EX_TOOLWINDOW
+		exStyle = w32.GetWindowLong(w.hwnd, -20) // GWL_EXSTYLE
+		w32.SetWindowLong(w.hwnd, -20, exStyle|toolWindow)
+		_, _, _ = w32.User32ShowWindow.Call(w.hwnd, 7) // SW_SHOWMINNOACTIVE
 	}
 
 	if !w.browser.Embed(w.hwnd) {
 		return false
 	}
 	w.browser.Resize()
+	if opts.Hidden {
+		_, _, _ = w32.User32ShowWindow.Call(w.hwnd, 0) // SW_HIDE
+		// The window is hidden: the style takes effect the next time it is shown.
+		w32.SetWindowLong(w.hwnd, -20, exStyle)
+	}
 	return true
 }
 

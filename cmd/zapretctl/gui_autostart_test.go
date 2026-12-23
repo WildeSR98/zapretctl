@@ -3,7 +3,9 @@ package main
 import (
 	"strings"
 	"testing"
+	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"zapretctl/internal/autostart"
@@ -61,4 +63,51 @@ func TestNotifyJobFinished(t *testing.T) {
 	windowHidden.Store(true)
 	notifyJobFinished(j) // трей не запущен: trayNotify молча выходит
 	windowHidden.Store(false)
+}
+
+// TestTrayWindow: окно трея ищется среди окон своего процесса — окно
+// SystrayClass чужого процесса (другая программа на той же библиотеке)
+// уведомления не получит.
+func TestTrayWindow(t *testing.T) {
+	if hwnd := trayWindow(); hwnd != 0 {
+		t.Fatalf("без трея нашлось окно %d", hwnd)
+	}
+	newTestWindow(t, "zapretctl-test-plain")
+	tray := newTestWindow(t, "SystrayClass")
+	if got := trayWindow(); got != tray {
+		t.Errorf("trayWindow() = %d, ожидалось окно SystrayClass %d", got, tray)
+	}
+}
+
+// newTestWindow создаёт в тестовом процессе скрытое окно класса class.
+func newTestWindow(t *testing.T, class string) uintptr {
+	t.Helper()
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	name, _ := windows.UTF16PtrFromString(class)
+	inst, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
+	wc := struct {
+		Size, Style                        uint32
+		WndProc                            uintptr
+		ClsExtra, WndExtra                 int32
+		Instance, Icon, Cursor, Background windows.Handle
+		MenuName, ClassName                *uint16
+		IconSm                             windows.Handle
+	}{
+		Size:      80, // sizeof(WNDCLASSEXW)
+		WndProc:   user32.NewProc("DefWindowProcW").Addr(),
+		Instance:  windows.Handle(inst),
+		ClassName: name,
+	}
+	if atom, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
+		t.Fatalf("%s: RegisterClassExW: %v", class, err)
+	}
+	hwnd, _, err := user32.NewProc("CreateWindowExW").Call(
+		0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), // расширение стиля, класс, заголовок
+		0, 0, 0, 0, 0, // стиль, x, y, ширина, высота
+		0, 0, uintptr(inst), 0) // родитель, меню, модуль, параметр
+	if hwnd == 0 {
+		t.Fatalf("%s: CreateWindowExW: %v", class, err)
+	}
+	t.Cleanup(func() { user32.NewProc("DestroyWindow").Call(hwnd) })
+	return hwnd
 }

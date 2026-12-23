@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -224,9 +225,7 @@ func trayNotify(title, text string, warning bool) {
 	if !trayOK.Load() {
 		return
 	}
-	class, _ := windows.UTF16PtrFromString("SystrayClass")
-	hwnd, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("FindWindowW").Call(
-		uintptr(unsafe.Pointer(class)), 0)
+	hwnd := trayWindow()
 	if hwnd == 0 {
 		return
 	}
@@ -244,6 +243,43 @@ func trayNotify(title, text string, warning bool) {
 	windows.NewLazySystemDLL("shell32.dll").NewProc("Shell_NotifyIconW").Call(
 		0x1, // NIM_MODIFY
 		uintptr(unsafe.Pointer(&nid)))
+}
+
+// trayWindow — окно, которым библиотека systray держит значок, в этом
+// процессе. FindWindowW не годится: другая программа с той же библиотекой
+// держит окно того же класса, и уведомление уходило бы её значку.
+func trayWindow() uintptr {
+	traySearch.Lock()
+	defer traySearch.Unlock()
+	trayFound = 0
+	_ = windows.EnumWindows(trayEnumProc, nil)
+	return trayFound
+}
+
+var (
+	// trayFound — окно, найденное trayEnum; traySearch не даёт двум поискам
+	// (задачи завершаются из разных горутин) мешать друг другу.
+	traySearch sync.Mutex
+	trayFound  uintptr
+)
+
+var trayEnumProc = syscall.NewCallback(trayEnum)
+
+// trayEnum — callback EnumWindows. Ноль останавливает перебор, единица —
+// продолжать.
+func trayEnum(hwnd, _ uintptr) uintptr {
+	var pid uint32
+	windows.GetWindowThreadProcessId(windows.HWND(hwnd), &pid)
+	if pid != windows.GetCurrentProcessId() {
+		return 1
+	}
+	class := make([]uint16, 32)
+	if _, err := windows.GetClassName(windows.HWND(hwnd), &class[0], int32(len(class))); err != nil ||
+		windows.UTF16ToString(class) != "SystrayClass" {
+		return 1
+	}
+	trayFound = hwnd
+	return 0
 }
 
 // notifyIconData — NOTIFYICONDATAW.

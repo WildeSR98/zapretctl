@@ -85,7 +85,10 @@ func runGUI(layout zapret.Layout) {
 	setupTray(w)
 	// Файлы *.old.exe остаются от самообновления, пока их кто-то выполняет.
 	appupdate.CleanOld()
-	go app.selfUpdateLoop()
+	// Без дистрибутива окно показывает первую настройку: обновлять ещё нечего.
+	if layout.Root != "" {
+		go app.selfUpdateLoop()
+	}
 	if err := w.Bind("zret", app.handle); err != nil {
 		showMessageBox("Не удалось подключить интерфейс к Go-коду:\n" + err.Error())
 		return
@@ -104,7 +107,10 @@ func relaunchElevated(layout zapret.Layout) error {
 	if err != nil {
 		return err
 	}
-	params := "--root " + syscall.EscapeArg(layout.Root) + " gui"
+	params := "gui"
+	if layout.Root != "" {
+		params = "--root " + syscall.EscapeArg(layout.Root) + " " + params
+	}
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, _ := windows.UTF16PtrFromString(exe)
 	par, _ := windows.UTF16PtrFromString(params)
@@ -136,20 +142,9 @@ func mustUTF16(s string) *uint16 {
 	return p
 }
 
-// relaunchGUI запускает новый экземпляр окна после самообновления — файлы
-// программы уже заменены — и завершает текущий. Права наследуются.
-func relaunchGUI(layout zapret.Layout) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	args := []string{"--root", layout.Root}
-	guiExe := filepath.Join(filepath.Dir(exe), "zapretctl-gui.exe")
-	if _, err := os.Stat(guiExe); err == nil {
-		exe = guiExe // GUI-сборка без команды открывает окно
-	} else {
-		args = append(args, "gui")
-	}
+// relaunch запускает новый экземпляр программы exe с args и завершает
+// текущий. Права наследуются.
+func relaunch(exe string, args []string) error {
 	// Отпускаем mutex, иначе новый экземпляр решит, что приложение уже открыто.
 	if guiMutex != 0 {
 		_ = windows.CloseHandle(guiMutex)
@@ -170,6 +165,23 @@ func relaunchGUI(layout zapret.Layout) error {
 	return nil
 }
 
+// relaunchGUI запускает новый экземпляр окна после самообновления — файлы
+// программы уже заменены.
+func relaunchGUI(layout zapret.Layout) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	args := []string{"--root", layout.Root}
+	guiExe := filepath.Join(filepath.Dir(exe), "zapretctl-gui.exe")
+	if _, err := os.Stat(guiExe); err == nil {
+		exe = guiExe // GUI-сборка без команды открывает окно
+	} else {
+		args = append(args, "gui")
+	}
+	return relaunch(exe, args)
+}
+
 // guiDataDir выбирает первый доступный для записи каталог данных WebView2.
 // На некоторых машинах запись в LOCALAPPDATA для стороннего exe запрещена
 // политикой безопасности, поэтому есть запасные варианты.
@@ -179,8 +191,11 @@ func guiDataDir(layout zapret.Layout) string {
 		candidates = append(candidates, v)
 	}
 	// Сначала пробуем папку рядом с zapret: она точно доступна на запись при
-	// портативной установке и не зависит от политик для LOCALAPPDATA.
-	candidates = append(candidates, filepath.Join(layout.Utils, "webview2"))
+	// портативной установке и не зависит от политик для LOCALAPPDATA. До
+	// первой настройки дистрибутива нет — берём каталог в профиле.
+	if layout.Utils != "" {
+		candidates = append(candidates, filepath.Join(layout.Utils, "webview2"))
+	}
 	if v := os.Getenv("LOCALAPPDATA"); v != "" {
 		candidates = append(candidates, filepath.Join(v, "zapretctl", "webview2"))
 	}

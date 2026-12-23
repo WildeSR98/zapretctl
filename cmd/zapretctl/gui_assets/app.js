@@ -210,6 +210,13 @@ function applyStatus(st) {
     $("btnElevate").classList.remove("hidden");
   }
 
+  // Первый запуск: дистрибутива нет, показываем только установку.
+  document.body.classList.toggle("setup-mode", !!st.setup);
+  if (st.setup) {
+    applySetup(st);
+    return;
+  }
+
   const z = st.services.zapret;
   if (z.error) {
     $("svcZapret").textContent = "Ошибка";
@@ -262,6 +269,8 @@ function applyStatus(st) {
   $("serviceStrategy").textContent = z.installed && z.strategy ? "Стратегия службы: " + z.strategy : "";
   $("btnInstall").textContent = z.installed ? "Переустановить службу с выбранной стратегией" : "Установить службу с выбранной стратегией";
   $("btnStartService").classList.toggle("hidden", !(z.installed && z.state === "STOPPED"));
+  // Приветственная карточка — пока ни служба, ни движок не настроены.
+  $("welcomeCard").classList.toggle("hidden", z.installed || !!st.winwsRunning);
   const au = st.appUpdate;
   $("appUpdateText").textContent = !au ? "проверка…"
     : au.error ? "не удалось проверить: " + au.error
@@ -290,6 +299,10 @@ function applyStatus(st) {
   }
 }
 
+function inSetup() {
+  return !!(state.status && state.status.setup);
+}
+
 async function refreshStatus(showErrors = false) {
   try {
     const st = await api("status");
@@ -297,6 +310,18 @@ async function refreshStatus(showErrors = false) {
   } catch (e) {
     if (showErrors) handleError(e);
   }
+}
+
+/* Первый запуск: предложенная папка и судьба файлов программы. Введённый
+   пользователем путь не перезаписываем. */
+function applySetup(st) {
+  const info = st.setupInfo || {};
+  if (!$("setupRoot").value) $("setupRoot").value = info.root || "";
+  $("setupNote").textContent = info.movingExes
+    ? "Файлы программы будут перенесены в " + info.home + " (ярлык — в меню «Пуск»)."
+    : "Файлы программы остаются в " + info.home + ".";
+  $("pageTitle").textContent = "Первый запуск";
+  $("updatedAt").textContent = "обновлено " + st.updatedAt;
 }
 
 /* Служба zapret установлена и не остановлена: ручной запуск и тесты
@@ -356,6 +381,8 @@ function renderStrategyList() {
   el.querySelectorAll(".strategy-item").forEach((item) => {
     item.addEventListener("click", () => selectStrategy(item.dataset.name));
   });
+  // Надпись приветственной карточки зависит от выбранной стратегии.
+  $("btnWelcomeInstall").textContent = "Установить службу" + (state.selected ? " (" + state.selected + ")" : "");
 }
 
 async function loadPreview(name) {
@@ -782,6 +809,7 @@ async function startAction(payload) {
 /* ---------- navigation & events ---------- */
 
 function switchTab(tab) {
+  if (document.body.classList.contains("setup-mode")) return;
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + tab));
   $("pageTitle").textContent = PAGE_TITLES[tab] || tab;
@@ -793,7 +821,29 @@ function switchTab(tab) {
 
 function wireEvents() {
   document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  $("btnRefresh").addEventListener("click", () => { refreshStatus(true); refreshReports(); });
+  $("btnRefresh").addEventListener("click", () => { refreshStatus(true); if (!inSetup()) refreshReports(); });
+  $("btnSetup").addEventListener("click", () => {
+    const root = $("setupRoot").value.trim();
+    const info = (state.status && state.status.setupInfo) || {};
+    openModal({
+      title: "Скачать и установить дистрибутив?",
+      text: "Последний релиз zapret-discord-youtube будет скачан с GitHub и распакован в папку\n" +
+        (root || info.root || "") + "\n(папка должна быть пустой). " +
+        (info.movingExes ? "Файлы zapretctl будут перенесены в " + info.home + ". " : "") +
+        "После установки окно перезапустится.",
+      okText: "Установить",
+      cancelText: "Отмена",
+      onOk: () => startAction({ type: "setup", root }),
+    });
+  });
+  $("btnWelcomeInstall").addEventListener("click", () => $("btnInstall").click());
+  $("btnWelcomeRun").addEventListener("click", () => $("btnRun").click());
+  $("btnWelcomeTests").addEventListener("click", () => {
+    const payload = testPayload();
+    if (!payload) return;
+    switchTab("tests");
+    startAction(payload);
+  });
   $("btnElevate").addEventListener("click", async () => {
     try { await api("elevate"); toast("Запускаю от имени администратора…", "ok"); }
     catch (e) { handleError(e); }
@@ -1066,17 +1116,20 @@ async function init() {
     return;
   }
   try {
-    await loadStrategies();
+    // Сначала статус: до первой настройки доступны только установка и задача.
     const st = await api("status");
     applyStatus(st);
-    if (st.settings) applySettings(st.settings);
     const job = await api("job");
     updateJob(job);
     if (job && job.state === "running") scheduleJobPoll();
-    await refreshReports();
-    await refreshAutoHistory();
-    setTimeout(maybeAutoUpdate, 1500);
-    setInterval(() => { state.autoUpdateAttempted = false; maybeAutoUpdate(); }, 6 * 3600 * 1000);
+    if (!st.setup) {
+      await loadStrategies();
+      if (st.settings) applySettings(st.settings);
+      await refreshReports();
+      await refreshAutoHistory();
+      setTimeout(maybeAutoUpdate, 1500);
+      setInterval(() => { state.autoUpdateAttempted = false; maybeAutoUpdate(); }, 6 * 3600 * 1000);
+    }
   } catch (e) {
     handleError(e);
   }

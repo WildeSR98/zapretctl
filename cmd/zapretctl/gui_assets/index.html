@@ -45,6 +45,21 @@
       </div>
     </header>
 
+    <!-- ПЕРВАЯ НАСТРОЙКА: дистрибутива ещё нет -->
+    <section class="tab" id="tab-setup">
+      <div class="panel">
+        <h2>Первый запуск: установить zapret-discord-youtube</h2>
+        <p class="hint" style="margin-top:0">zapretctl управляет готовым дистрибутивом Flowseal. Будет скачан его последний релиз с GitHub (SHA-256 сверяется с цифровым отпечатком релиза) и распакован в папку ниже, а файлы zapretctl перенесены в постоянное место. После установки окно перезапустится.</p>
+        <label class="muted small" for="setupRoot">Папка дистрибутива (должна быть пустой)</label>
+        <div class="row" style="margin-top:6px">
+          <input type="text" id="setupRoot" class="grow" spellcheck="false">
+          <button id="btnSetup" class="btn primary">Скачать и установить</button>
+        </div>
+        <p class="hint" id="setupNote"></p>
+        <p class="hint">Дистрибутив уже распакован? Положите <code>zapretctl.exe</code> и <code>zapretctl-gui.exe</code> в его папку и запустите снова.</p>
+      </div>
+    </section>
+
     <!-- ГЛАВНАЯ -->
     <section class="tab active" id="tab-home">
       <div class="grid cards4">
@@ -67,6 +82,16 @@
           <div class="card-top"><span id="dotElevated" class="dot"></span>Права</div>
           <div class="card-value" id="elevatedState">—</div>
           <div class="card-sub" id="elevatedStateSub">администратор Windows</div>
+        </div>
+      </div>
+
+      <div class="panel welcome hidden" id="welcomeCard">
+        <h2>С чего начать</h2>
+        <p class="hint" style="margin-top:0"><b>Служба Windows</b> включает обход при входе в систему и работает постоянно — окно zapretctl тогда служит панелью управления. <b>Без службы</b> движок запускается вручную и работает до остановки или перезагрузки. Не знаете, какая стратегия работает у вашего провайдера, — прогоните тесты (все стратегии, несколько минут).</p>
+        <div class="row">
+          <button id="btnWelcomeInstall" class="btn primary">Установить службу</button>
+          <button id="btnWelcomeTests" class="btn">Прогнать тесты</button>
+          <button id="btnWelcomeRun" class="btn">Запустить без службы</button>
         </div>
       </div>
 

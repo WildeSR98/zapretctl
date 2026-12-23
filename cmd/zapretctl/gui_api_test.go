@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"zapretctl/internal/settings"
+	"zapretctl/internal/setup"
+	"zapretctl/internal/update"
 	"zapretctl/internal/zapret"
 )
 
@@ -106,4 +110,68 @@ func TestHandleLogTailEmpty(t *testing.T) {
 	if !r.OK {
 		t.Fatalf("log-tail: %s", r.Error)
 	}
+}
+
+// TestHandleSetupMode: без дистрибутива окно отдаёт статус первой настройки,
+// остальные методы и действия недоступны, а установка идёт фоновой задачей.
+func TestHandleSetupMode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(setup.HomeEnv, home)
+	app := newGUIApp(zapret.Layout{})
+	r := callAPI(t, app, "status", "")
+	if !r.OK || !strings.Contains(string(r.Data), `"setup":true`) ||
+		!strings.Contains(string(r.Data), `"root":`+jsonString(filepath.Join(home, "zapret"))) ||
+		!strings.Contains(string(r.Data), `"movingExes":true`) {
+		t.Fatalf("status: ok=%v data=%s err=%s", r.OK, r.Data, r.Error)
+	}
+	for _, call := range [][2]string{
+		{"strategies", ""}, {"get-settings", ""}, {"diagnose", ""}, {"reports", ""},
+		{"action", `{"type":"uninstall"}`}, {"action", `{"type":"self-update"}`},
+	} {
+		if r = callAPI(t, app, call[0], call[1]); r.OK {
+			t.Errorf("%s(%s) без дистрибутива должен возвращать ошибку", call[0], call[1])
+		}
+	}
+	// Относительная папка отклоняется внутри задачи установки.
+	if r = callAPI(t, app, "action", `{"type":"setup","root":"relative\\path"}`); !r.OK {
+		t.Fatalf("setup: %s", r.Error)
+	}
+	if job := waitJobDone(t, app); !strings.Contains(job, "не похожа на путь") {
+		t.Errorf("относительная папка должна отклоняться: %s", job)
+	}
+
+	// Установка падает на скачивании: адрес релизов подменён на недоступный.
+	oldAPI := update.ReleaseAPIURL
+	update.ReleaseAPIURL = "http://127.0.0.1:1/releases/latest"
+	t.Cleanup(func() { update.ReleaseAPIURL = oldAPI })
+	if r = callAPI(t, app, "action", `{"type":"setup"}`); !r.OK {
+		t.Fatalf("setup: %s", r.Error)
+	}
+	if job := waitJobDone(t, app); !strings.Contains(job, `"state":"error"`) {
+		t.Errorf("задня установки должна завершиться ошибкой: %s", job)
+	}
+
+	// Когда дистрибутив найден, установка недоступна.
+	if r = callAPI(t, newGUIApp(apiTestLayout(t)), "action", `{"type":"setup"}`); r.OK {
+		t.Error("setup при установленном дистрибутиве должен возвращать ошибку")
+	}
+}
+
+// waitJobDone ждёт окончания фоновой задачи и возвращает её JSON.
+func waitJobDone(t *testing.T, app *guiApp) string {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		data := string(callAPI(t, app, "job", "").Data)
+		if strings.Contains(data, `"state":"error"`) || strings.Contains(data, `"state":"done"`) {
+			return data
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("задача не завершилась за 10 секунд")
+	return ""
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

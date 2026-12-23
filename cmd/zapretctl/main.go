@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"zapretctl/internal/appupdate"
 	"zapretctl/internal/diag"
 	"zapretctl/internal/selfupdate"
+	"zapretctl/internal/setup"
 	"zapretctl/internal/sitelist"
 	"zapretctl/internal/strategy"
 	"zapretctl/internal/update"
@@ -63,6 +65,10 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
                                 standard — проверка utils\targets.txt, -dpi — DPI checkers
   diagnose                      неразрушающая диагностика (службы, конфликты, hosts, DNS)
   gui                           открыть графическое окно WebView2 (без TCP-портов)
+  setup [ПАПКА]                 первая настройка: скачать последний релиз
+                                zapret-discord-youtube в ПАПКУ (по умолчанию
+                                %ProgramData%\zapretctl\zapret) и перенести файлы
+                                zapretctl в %ProgramData\zapretctl
   menu                          интерактивное меню
   help                          эта справка
   loghost СТРАТЕГИЯ ЛОГ ДВИЖОК [АРГУМЕНТЫ...]
@@ -73,7 +79,8 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
                                 (запускает диспетчер служб)
 
 Глобальные флаги:
-  --root КАТАЛОГ   корень zapret (иначе ZAPRET_ROOT, текущий каталог, каталог exe)
+  --root КАТАЛОГ   корень zapret (иначе ZAPRET_ROOT, zapretctl.root рядом с exe,
+                   текущий каталог, каталог exe)
 `
 
 func main() {
@@ -112,6 +119,18 @@ func main() {
 
 	layout, err := zapret.FindRoot(*rootFlag)
 	if err != nil {
+		// Дистрибутива нет: setup и окно умеют работать до первой настройки.
+		if len(args) > 0 && args[0] == "setup" {
+			if err := cmdSetup(args[1:]); err != nil {
+				fatal(err)
+			}
+			return
+		}
+		if (len(args) == 0 && guiByDefault) || (len(args) == 1 && args[0] == "gui") {
+			runGUI(zapret.Layout{})
+			return
+		}
+		err = fmt.Errorf("%w; скачать дистрибутив: zapretctl setup (или положите zapretctl.exe в папку с уже распакованным)", err)
 		if len(args) == 0 {
 			// exe запущен двойным щелчком: не закрываем окно мгновенно.
 			fmt.Fprintln(os.Stderr, "ошибка:", err)
@@ -138,6 +157,10 @@ func main() {
 	case "gui":
 		runGUI(layout)
 		return
+	case "setup":
+		// Переносить файлы программы из уже работающей установки нельзя: на них
+		// может ссылаться установленная служба.
+		err = fmt.Errorf("дистрибутив уже найден в %s — setup нужен только при первом запуске", layout.Root)
 	case "menu":
 		runMenu(layout)
 		return
@@ -647,6 +670,47 @@ func appUpdateHint() error {
 
 func logToConsole(format string, args ...any) {
 	fmt.Printf(format+"\n", args...)
+}
+
+// cmdSetup — первая настройка: скачивает последний релиз дистрибутива в папку
+// rest (по умолчанию %ProgramData%\zapretctl\zapret) и переносит файлы
+// программы в %ProgramData\zapretctl.
+func cmdSetup(rest []string) error {
+	if len(rest) > 1 {
+		return errors.New("использование: zapretctl setup [ПАПКА]")
+	}
+	progressing := false // строка прогресса скачки ждёт перевода строки
+	newline := func() {
+		if progressing {
+			fmt.Println()
+			progressing = false
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	info, err := setup.Install(ctx, strings.Join(rest, ""), func(format string, args ...any) {
+		newline()
+		logToConsole(format, args...)
+	}, func(done, total int64) {
+		if total > 0 {
+			progressing = true
+			fmt.Printf("\rСкачано %.1f из %.1f МБ", float64(done)/1048576, float64(total)/1048576)
+		}
+	})
+	newline()
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("запись в %s: %w — перезапустите консоль от имени администратора", setup.HomeDir(), err)
+		}
+		return err
+	}
+	fmt.Printf("Дистрибутив %s установлен в %s.\n", info.Tag, info.Root)
+	if info.Shortcut != "" {
+		fmt.Println("Ярлык zapretctl — в меню «Пуск».")
+	}
+	exe, args := setup.LaunchExe(info)
+	fmt.Printf("Окно управления: %s\n", strings.Join(append([]string{exe}, args...), " "))
+	return nil
 }
 
 // cmdSelfUpdate обновляет файлы zapretctl до последнего релиза.

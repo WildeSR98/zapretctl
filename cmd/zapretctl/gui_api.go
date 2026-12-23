@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 	"zapretctl/internal/probe"
 	"zapretctl/internal/selfupdate"
 	"zapretctl/internal/settings"
+	"zapretctl/internal/setup"
 	"zapretctl/internal/sitelist"
 	"zapretctl/internal/strategy"
 	"zapretctl/internal/update"
@@ -203,6 +206,10 @@ func (a *guiApp) handle(method, payload string) string {
 		data any
 		err  error
 	)
+	// До первой настройки доступны только статус, задача, установка и повышение прав.
+	if a.setupMode() && !slices.Contains([]string{"status", "job", "dismiss-job", "action", "elevate", "open-url"}, method) {
+		return errJSON("", errors.New("дистрибутив ещё не установлен — сначала завершите настройку"))
+	}
 	switch method {
 	case "status":
 		data, err = a.status()
@@ -311,6 +318,7 @@ type guiReq struct {
 	Add      bool               `json:"add"`
 	// StopService — ручной запуск подтверждён: работающая служба останавливается.
 	StopService bool    `json:"stopService"`
+	Root        string  `json:"root"` // папка дистрибутива для первой настройки
 	Init        float64 `json:"init"`
 	Timeout     float64 `json:"timeout"`
 	Workers     int     `json:"workers"`
@@ -346,8 +354,27 @@ func (a *guiApp) filtersStatus() map[string]any {
 	}
 }
 
+// setupMode сообщает, что дистрибутив ещё не установлен: окно показывает
+// первую настройку.
+func (a *guiApp) setupMode() bool {
+	return a.layout.Root == ""
+}
+
 func (a *guiApp) status() (any, error) {
 	l := a.layout
+	if a.setupMode() {
+		plan, _ := setup.Plan("")
+		return map[string]any{
+			"setup":      true,
+			"appVersion": appVersion,
+			"elevated":   winservice.IsElevated(),
+			"job":        a.jobSnapshot(),
+			"updatedAt":  time.Now().Format("15:04:05"),
+			"setupInfo": map[string]any{
+				"root": plan.Root, "home": plan.Home, "movingExes": setup.MovesExes(),
+			},
+		}, nil
+	}
 	version, _ := update.LocalVersion(l.Root)
 	zState, zInstalled, zErr := winservice.Query(winservice.Name)
 	dState, dInstalled, dErr := winservice.Query(winservice.DivertName)
@@ -614,7 +641,33 @@ func (a *guiApp) action(req guiReq) (any, error) {
 	l := a.layout
 	elevated := winservice.IsElevated()
 
+	// До первой настройки доступна только сама настройка.
+	if a.setupMode() && req.Type != "setup" {
+		return nil, errors.New("дистрибутив ещё не установлен — сначала завершите настройку")
+	}
 	switch req.Type {
+	case "setup":
+		if !a.setupMode() {
+			return nil, errors.New("дистрибутив уже установлен")
+		}
+		return a.startJob("setup", "Установка zapret-discord-youtube", func(ctx context.Context, j *guiJob) (any, error) {
+			info, err := setup.Install(ctx, req.Root, j.logf, func(done, total int64) {
+				if total > 0 {
+					j.setMessage(fmt.Sprintf("Скачано %.1f из %.1f МБ", float64(done)/1048576, float64(total)/1048576))
+				}
+			})
+			if err != nil {
+				if errors.Is(err, fs.ErrPermission) {
+					return nil, needAdminError("запись в " + setup.HomeDir())
+				}
+				return nil, err
+			}
+			j.setMessage("Дистрибутив установлен. Окно сейчас перезапустится.")
+			exe, args := setup.LaunchExe(info)
+			a.restartSoon(func() error { return relaunch(exe, args) })
+			return info, nil
+		})
+
 	case "run":
 		s, err := findOne(l, req.Name)
 		if err != nil {
@@ -739,7 +792,7 @@ func (a *guiApp) action(req guiReq) (any, error) {
 				return nil, err
 			}
 			j.setMessage(fmt.Sprintf("zapretctl обновлён: %s → %s. Окно сейчас перезапустится.", res.From, res.To))
-			a.restartSoon()
+			a.restartSoon(func() error { return relaunchGUI(a.layout) })
 			return res, nil
 		})
 
@@ -750,7 +803,7 @@ func (a *guiApp) action(req guiReq) (any, error) {
 				return nil, err
 			}
 			j.setMessage(fmt.Sprintf("zapretctl возвращён к версии %s. Окно сейчас перезапустится.", res.To))
-			a.restartSoon()
+			a.restartSoon(func() error { return relaunchGUI(a.layout) })
 			return res, nil
 		})
 
@@ -1203,12 +1256,12 @@ func (a *guiApp) applyAppUpdate() {
 		a.mu.Unlock()
 		return
 	}
-	a.restartSoon()
+	a.restartSoon(func() error { return relaunchGUI(a.layout) })
 }
 
-// restartSoon перезапускает окно новой версией — с задержкой, чтобы задача
-// успела показать результат.
-func (a *guiApp) restartSoon() {
+// restartSoon перезапускает окно (новой версией или после первой настройки) —
+// с задержкой, чтобы задача успела показать результат.
+func (a *guiApp) restartSoon(launch func() error) {
 	a.mu.Lock()
 	if a.restarting {
 		a.mu.Unlock()
@@ -1217,13 +1270,17 @@ func (a *guiApp) restartSoon() {
 	a.restarting = true
 	a.mu.Unlock()
 	time.AfterFunc(1500*time.Millisecond, func() {
-		if err := relaunchGUI(a.layout); err != nil {
+		if err := launch(); err != nil {
 			a.mu.Lock()
 			a.restarting = false
 			if a.appUpdate != nil {
 				a.appUpdate.Error = "не удалось перезапустить окно: " + err.Error()
 			}
 			a.mu.Unlock()
+			if a.setupMode() {
+				showMessageBox("Не удалось перезапустить окно zapretctl: " + err.Error() +
+					"\nЗакройте окно и запустите программу заново.")
+			}
 		}
 	})
 }

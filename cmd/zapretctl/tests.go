@@ -94,9 +94,6 @@ func executeTests(ctx context.Context, l zapret.Layout, opt testOptions, logf fu
 	if !winservice.IsElevated() {
 		return outcome, errors.New("тесты запускают winws.exe — нужны права администратора")
 	}
-	if _, installed, err := winservice.Query(winservice.Name); err == nil && installed {
-		return outcome, errors.New("служба zapret установлена — удалите её перед тестами: zapretctl uninstall")
-	}
 	list, err := loadStrategies(l)
 	if err != nil {
 		return outcome, err
@@ -135,12 +132,35 @@ func executeTests(ctx context.Context, l zapret.Layout, opt testOptions, logf fu
 		return outcome, fmt.Errorf("неизвестный режим тестов %q", opt.mode)
 	}
 
-	snaps, snapErr := winws.TakeSnapshot()
-	if snapErr != nil {
-		logf("предупреждение: не удалось сохранить список запущенных winws.exe: %v\n", snapErr)
+	// Работающая служба на время тестов останавливается и запускается снова;
+	// ручной winws.exe восстанавливается из снимка. Остановленная служба
+	// остаётся остановленной.
+	var snaps []winws.Snapshot
+	var snapErr error
+	resumeService := false
+	state, installed, _ := winservice.Query(winservice.Name)
+	if installed && state != "STOPPED" {
+		logf("ВНИМАНИЕ: на время тестов служба zapret будет остановлена — обход не работает.\n")
+		if err := winservice.Stop(); err != nil {
+			return outcome, err
+		}
+		resumeService = state == "RUNNING"
+	} else {
+		snaps, snapErr = winws.TakeSnapshot()
+		if snapErr != nil {
+			logf("предупреждение: не удалось сохранить список запущенных winws.exe: %v\n", snapErr)
+		}
 	}
 	defer func() {
 		_ = winws.StopAll()
+		if resumeService {
+			if err := winservice.Start(); err != nil {
+				logf("предупреждение: не удалось снова запустить службу zapret: %v\n", err)
+				return
+			}
+			logf("\nСлужба zapret запущена снова.\n")
+			return
+		}
 		if snapErr != nil || len(snaps) == 0 {
 			return
 		}
@@ -156,7 +176,9 @@ func executeTests(ctx context.Context, l zapret.Layout, opt testOptions, logf fu
 	var summaries []testSummary
 	modeName := map[string]string{"standard": "standard tests", "dpi": "DPI checkers (TCP 16–20 KB)"}[opt.mode]
 	logf("Режим: %s, стратегий: %d\n", modeName, len(selected))
-	logf("ВНИМАНИЕ: тест временно завершает запущенный winws.exe и восстановит его в конце.\n")
+	if !resumeService && snapErr == nil && len(snaps) > 0 {
+		logf("ВНИМАНИЕ: тест временно завершает запущенный winws.exe и восстановит его в конце.\n")
+	}
 	if progress != nil {
 		progress(0, len(selected))
 	}

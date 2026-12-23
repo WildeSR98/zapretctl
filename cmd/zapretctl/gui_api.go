@@ -306,13 +306,15 @@ type guiReq struct {
 	All      bool               `json:"all"`
 	Apply    bool               `json:"apply"`
 	Add      bool               `json:"add"`
-	Init     float64            `json:"init"`
-	Timeout  float64            `json:"timeout"`
-	Workers  int                `json:"workers"`
-	Value    string             `json:"value"`
-	Kind     string             `json:"kind"`
-	Which    string             `json:"which"`
-	Report   string             `json:"report"`
+	// StopService — ручной запуск подтверждён: работающая служба останавливается.
+	StopService bool    `json:"stopService"`
+	Init        float64 `json:"init"`
+	Timeout     float64 `json:"timeout"`
+	Workers     int     `json:"workers"`
+	Value       string  `json:"value"`
+	Kind        string  `json:"kind"`
+	Which       string  `json:"which"`
+	Report      string  `json:"report"`
 }
 
 func okJSON(data any) string {
@@ -370,7 +372,7 @@ func (a *guiApp) status() (any, error) {
 		"winwsRunning": winws.Running(),
 		"filters":      a.filtersStatus(),
 		"services": map[string]any{
-			"zapret":    map[string]any{"installed": zInstalled, "state": zState, "error": svcErr(zErr), "binaryPath": binaryPath},
+			"zapret":    map[string]any{"installed": zInstalled, "state": zState, "error": svcErr(zErr), "binaryPath": binaryPath, "strategy": winservice.Strategy()},
 			"windivert": map[string]any{"installed": dInstalled, "state": dState, "error": svcErr(dErr)},
 		},
 		"settings":     cfg,
@@ -586,12 +588,19 @@ func (a *guiApp) setFilter(req guiReq) (any, error) {
 	return a.filtersStatus(), nil
 }
 
-func ensureCanRun(l zapret.Layout) error {
+// serviceActive сообщает, установлена ли служба zapret и работает ли она
+// (не остановлена).
+func serviceActive() (bool, error) {
+	state, installed, err := winservice.Query(winservice.Name)
+	return installed && state != "STOPPED", err
+}
+
+// ensureCanRun проверяет, что ручной запуск не конфликтует с уже работающим
+// движком. Работающая служба — не препятствие: вопрос об её остановке задаёт
+// вызывающий (cmdRun, GUI).
+func ensureCanRun() error {
 	if winws.Running() {
 		return errors.New("winws.exe уже запущен — сначала остановите его")
-	}
-	if _, installed, err := winservice.Query(winservice.Name); err == nil && installed {
-		return errors.New("служба zapret установлена: удалите её, чтобы запускать вручную, или запустите через неё")
 	}
 	return nil
 }
@@ -606,13 +615,27 @@ func (a *guiApp) action(req guiReq) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := ensureCanRun(l); err != nil {
-			return nil, err
-		}
 		if !elevated {
 			return nil, needAdminError("запуск winws.exe")
 		}
+		active, err := serviceActive()
+		if err != nil {
+			return nil, err
+		}
+		if active && !req.StopService {
+			return nil, errors.New("служба zapret запущена: для ручного запуска подтвердите её остановку")
+		}
 		return a.startJob("run", "Запуск стратегии «"+s.Name+"»", func(ctx context.Context, j *guiJob) (any, error) {
+			if active {
+				j.logf("Останавливаю службу zapret…")
+				if err := winservice.Stop(); err != nil {
+					return nil, err
+				}
+				j.logf("Служба zapret остановлена. Обратно её запускает кнопка «Запустить службу».")
+			}
+			if err := ensureCanRun(); err != nil {
+				return nil, err
+			}
 			pid, err := winws.Start(l, s.Name, s.Expand(varsFor(l)))
 			if err != nil {
 				return nil, err
@@ -622,6 +645,22 @@ func (a *guiApp) action(req guiReq) (any, error) {
 			j.logf("Лог процесса: %s", filepath.Join(l.Utils, "logs"))
 			j.setMessage("winws.exe работает")
 			return map[string]any{"pid": pid, "strategy": s.Name}, nil
+		})
+
+	case "start-service":
+		if !elevated {
+			return nil, needAdminError("запуск службы")
+		}
+		return a.startJob("start-service", "Запуск службы zapret", func(ctx context.Context, j *guiJob) (any, error) {
+			if err := ensureCanRun(); err != nil {
+				return nil, err
+			}
+			if err := winservice.Start(); err != nil {
+				return nil, err
+			}
+			j.logf("Служба zapret запущена.")
+			j.setMessage("Служба работает")
+			return map[string]any{}, nil
 		})
 
 	case "stop":

@@ -257,15 +257,22 @@ function applyStatus(st) {
     svcCmd.textContent = z.installed && bp ? "Команда службы: " + bp : "";
     svcCmd.classList.toggle("hidden", !(z.installed && bp));
   }
+  // Стратегия службы и кнопки под её состояние: установленную службу можно
+  // переустановить с другой стратегией или запустить, если она остановлена.
+  $("serviceStrategy").textContent = z.installed && z.strategy ? "Стратегия службы: " + z.strategy : "";
+  $("btnInstall").textContent = z.installed ? "Переустановить службу с выбранной стратегией" : "Установить службу с выбранной стратегией";
+  $("btnStartService").classList.toggle("hidden", !(z.installed && z.state === "STOPPED"));
   if ($("verCurrent")) $("verCurrent").textContent = st.version || "—";
 
   const runHint = $("runHint");
   if (!st.elevated) {
     runHint.textContent = "Для запуска, остановки, установки службы и тестов нужны права администратора. Нажмите «Запустить от администратора» слева.";
+  } else if (serviceRunning()) {
+    runHint.textContent = "Работает служба zapret. «Запустить» остановит её и поднимет движок вручную — обратно службу вернёт кнопка «Запустить службу».";
   } else if (st.winwsRunning) {
     runHint.textContent = "winws.exe уже запущен. Чтобы сменить стратегию, сначала нажмите «Остановить».";
   } else if (z.installed) {
-    runHint.textContent = "Установлена служба zapret. Для ручного запуска удалите службу; либо установите её заново с нужной стратегией.";
+    runHint.textContent = "Служба zapret установлена, но остановлена: «Запустить службу» включает её, «Запустить» — ручной запуск движка.";
   } else {
     runHint.textContent = "Запуск поднимает winws.exe с выбранной стратегией. Установленная служба использует ту же стратегию, что выбрана в списке.";
   }
@@ -284,6 +291,13 @@ async function refreshStatus(showErrors = false) {
   } catch (e) {
     if (showErrors) handleError(e);
   }
+}
+
+/* Служба zapret установлена и не остановлена: ручной запуск и тесты
+   требуют подтверждения, потому что остановят её. */
+function serviceRunning() {
+  const z = state.status && state.status.services.zapret;
+  return !!(z && z.installed && !z.error && z.state !== "STOPPED");
 }
 
 /* ---------- strategies ---------- */
@@ -780,8 +794,22 @@ function wireEvents() {
   });
 
   $("mainStrategy").addEventListener("change", (ev) => selectStrategy(ev.target.value));
-  $("btnRun").addEventListener("click", () => { if (state.selected) startAction({ type: "run", name: state.selected }); });
+  $("btnRun").addEventListener("click", () => {
+    if (!state.selected) return;
+    if (serviceRunning()) {
+      openModal({
+        title: "Остановить службу и запустить вручную?",
+        text: "Работает служба zapret. Для ручного запуска она будет остановлена и сама не поднимется. Вернуть её можно кнопкой «Запустить службу».",
+        okText: "Остановить и запустить",
+        cancelText: "Отмена",
+        onOk: () => startAction({ type: "run", name: state.selected, stopService: true }),
+      });
+      return;
+    }
+    startAction({ type: "run", name: state.selected });
+  });
   $("btnStop").addEventListener("click", () => startAction({ type: "stop" }));
+  $("btnStartService").addEventListener("click", () => startAction({ type: "start-service" }));
   $("btnInstall").addEventListener("click", () => { if (state.selected) startAction({ type: "install", name: state.selected }); });
   $("btnUninstall").addEventListener("click", () => {
     openModal({
@@ -846,7 +874,18 @@ function wireEvents() {
   });
   $("btnStartTests").addEventListener("click", () => {
     const payload = testPayload();
-    if (payload) startAction(payload);
+    if (!payload) return;
+    if (serviceRunning()) {
+      openModal({
+        title: "Запустить тесты?",
+        text: "На время тестов служба zapret будет остановлена — обход приостановится (все стратегии — примерно на 2–3 минуты). В конце служба запустится снова.",
+        okText: "Запустить тесты",
+        cancelText: "Отмена",
+        onOk: () => startAction(payload),
+      });
+      return;
+    }
+    startAction(payload);
   });
   $("btnCancelTests").addEventListener("click", () => startAction({ type: "cancel" }));
 

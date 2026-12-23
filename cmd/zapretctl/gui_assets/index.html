@@ -77,7 +77,7 @@
           <button id="btnRun" class="btn primary">Запустить</button>
           <button id="btnStop" class="btn danger-outline">Остановить</button>
         </div>
-        <p class="hint" id="runHint">Запуск поднимает <b>winws.exe</b> с выбранной стратегией. Для запуска нужны права администратора. Если установлена служба zapret, управляйте ей в блоке «Служба Windows» ниже.</p>
+        <p class="hint" id="runHint">Запуск поднимает <b>winws.exe</b> с выбранной стратегией; нужны права администратора. Служба Windows с той же стратегией — в блоке ниже.</p>
         <div class="row" style="margin-top:8px">
           <button id="btnOpenLogs" class="btn small ghost">Открыть папку логов winws</button>
           <button id="btnShowLog" class="btn small ghost">Показать последний лог</button>
@@ -115,9 +115,11 @@
         <h2>Служба Windows <span class="muted small" style="font-weight:400">— автозапуск при входе в систему</span></h2>
         <div class="row">
           <button id="btnInstall" class="btn primary">Установить службу с выбранной стратегией</button>
+          <button id="btnStartService" class="btn hidden">Запустить службу</button>
           <button id="btnUninstall" class="btn danger-outline">Удалить службу zapret</button>
         </div>
-        <p class="hint">Установка пересоздаёт службу «zapret» поверх winws.exe и запускает её. Удаление останавливает и убирает службу. Действия требуют прав администратора; WinDivert не удаляется.</p>
+        <p class="hint">Установка пересоздаёт службу «zapret» и запускает её: служба работает через zapretctl и пишет вывод движка в лог. Удаление останавливает и убирает службу. Действия требуют прав администратора; WinDivert не удаляется.</p>
+        <div id="serviceStrategy" class="small" style="margin-top:8px"></div>
         <div id="serviceCmd" class="muted small mono" style="margin-top:8px;word-break:break-all"></div>
       </div>
     </section>

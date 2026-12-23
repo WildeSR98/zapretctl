@@ -48,39 +48,102 @@ var (
 // вывод в logPath, пока движок работает. Первой строкой в stdout сообщает
 // родительскому процессу PID движка либо ERR с причиной отказа.
 func LogHost(logPath, engine string, args []string) error {
+	e, err := startConsoleEngine(logPath, engine, args)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("PID %d\n", e.processID)
+	e.wait()
+	return nil
+}
+
+// hostedEngine — запущенный движок, которым управляет процесс-хозяин.
+type hostedEngine interface {
+	pid() uint32
+	done() <-chan struct{} // закрыт, когда движок завершился
+	wait()                 // дождаться завершения и освободить ресурсы
+	stop()                 // завершить движок и освободить ресурсы
+}
+
+// consoleEngine — движок в псевдоконсоли: вывод дописывается в лог.
+type consoleEngine struct {
+	pc        *pseudoConsole
+	log       *os.File
+	processID uint32
+	exited    chan struct{} // закрыт, когда процесс движка завершился
+	pumped    chan struct{} // закрыт, когда вывод дочитан
+}
+
+// startConsoleEngine запускает exe с аргументами args в псевдоконсоли.
+func startConsoleEngine(logPath, exe string, args []string) (*consoleEngine, error) {
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer logFile.Close()
-
 	pc, err := newPseudoConsole()
 	if err != nil {
-		return err
+		logFile.Close()
+		return nil, err
 	}
-	defer pc.close()
-	if err := pc.start(commandLine(engine, args), filepath.Dir(engine)); err != nil {
-		return err
+	if err := pc.start(commandLine(exe, args), filepath.Dir(exe)); err != nil {
+		pc.close()
+		logFile.Close()
+		return nil, err
 	}
-	pid, err := windows.GetProcessId(pc.process)
+	processID, err := windows.GetProcessId(pc.process)
 	if err != nil {
-		return err
+		pc.close()
+		logFile.Close()
+		return nil, err
 	}
-	fmt.Printf("PID %d\n", pid)
-
-	done := make(chan struct{})
+	e := &consoleEngine{
+		pc:        pc,
+		log:       logFile,
+		processID: processID,
+		exited:    make(chan struct{}),
+		pumped:    make(chan struct{}),
+	}
 	go func() {
-		defer close(done)
+		defer close(e.exited)
+		_, _ = windows.WaitForSingleObject(pc.process, windows.INFINITE)
+	}()
+	go func() {
+		defer close(e.pumped)
 		pump(pc.output, logFile)
 	}()
-	_, _ = windows.WaitForSingleObject(pc.process, windows.INFINITE)
+	return e, nil
+}
+
+func (e *consoleEngine) pid() uint32           { return e.processID }
+func (e *consoleEngine) done() <-chan struct{} { return e.exited }
+
+// wait дожидается завершения движка, дочитывает вывод и освобождает ресурсы.
+func (e *consoleEngine) wait() {
+	<-e.exited
 	// conhost допишет остаток вывода и закроет канал, когда консоль закрыта.
-	pc.shutdownConsole()
+	e.pc.shutdownConsole()
 	select {
-	case <-done:
+	case <-e.pumped:
 	case <-time.After(5 * time.Second):
 	}
-	return nil
+	e.pc.close()
+	_ = e.log.Close()
+	windows.CloseHandle(e.pc.process)
+}
+
+// stop завершает движок закрытием псевдоконсоли; если он не вышел за три
+// секунды — принудительно.
+func (e *consoleEngine) stop() {
+	// ClosePseudoConsole ждёт клиента, поэтому закрываем консоль не в горутине
+	// вызывающего.
+	go e.pc.shutdownConsole()
+	select {
+	case <-e.exited:
+	case <-time.After(3 * time.Second):
+		_ = windows.TerminateProcess(e.pc.process, 1)
+		<-e.exited
+	}
+	e.wait()
 }
 
 // pump читает вывод псевдоконсоли, убирает последовательности терминала и
@@ -243,11 +306,12 @@ func followJumps(addr uintptr) (uintptr, bool) {
 
 // pseudoConsole — псевдоконсоль (ConPTY) и запущенный в ней процесс.
 type pseudoConsole struct {
-	handle   windows.Handle
-	input    windows.Handle // наш конец канала ввода
-	output   *os.File       // наш конец канала вывода
-	attrList []byte
-	process  windows.Handle
+	handle       windows.Handle
+	input        windows.Handle // наш конец канала ввода
+	output       *os.File       // наш конец канала вывода
+	attrList     []byte
+	process      windows.Handle
+	shutdownOnce sync.Once
 }
 
 // STARTUPINFOEXW: к STARTUPINFOW добавлен список атрибутов.
@@ -347,14 +411,16 @@ func (pc *pseudoConsole) close() {
 
 // shutdownConsole закрывает псевдоконсоль, не закрывая канал вывода: conhost
 // дописывает остаток и закрывает канал, когда консоль закрыта. Процессы,
-// подключённые к ней, завершаются.
+// подключённые к ней, завершаются. Повторный вызов ничего не делает.
 func (pc *pseudoConsole) shutdownConsole() {
-	attrList, handle := pc.attrList, pc.handle
-	pc.attrList, pc.handle = nil, 0
-	if len(attrList) > 0 {
-		procDeleteProcThreadAttributeList.Call(uintptr(unsafe.Pointer(&attrList[0])))
-	}
-	if handle != 0 {
-		procClosePseudoConsole.Call(uintptr(handle))
-	}
+	pc.shutdownOnce.Do(func() {
+		attrList, handle := pc.attrList, pc.handle
+		pc.attrList, pc.handle = nil, 0
+		if len(attrList) > 0 {
+			procDeleteProcThreadAttributeList.Call(uintptr(unsafe.Pointer(&attrList[0])))
+		}
+		if handle != 0 {
+			procClosePseudoConsole.Call(uintptr(handle))
+		}
+	})
 }

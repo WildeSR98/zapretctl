@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -34,6 +35,7 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   list                          список стратегий из general*.bat
   dump ИМЯ                      показать развёрнутые аргументы winws.exe
   run ИМЯ                       запустить winws.exe со стратегией (как general.bat)
+  start                         запустить установленную службу zapret
   stop                          завершить все winws.exe
   status                        состояние служб zapret/WinDivert и процесса winws.exe
   version                       версия zapretctl
@@ -63,6 +65,9 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   loghost СТРАТЕГИЯ ЛОГ ДВИЖОК [АРГУМЕНТЫ...]
                                 служебная: держит псевдоконсоль движка и пишет его вывод
                                 в лог, пока движок работает (запускает сам zapretctl)
+  svchost КАТАЛОГ_ЛОГОВ ДВИЖОК [АРГУМЕНТЫ...]
+                                служебная: процесс службы «zapret», с логом движка
+                                (запускает диспетчер служб)
 
 Глобальные флаги:
   --root КАТАЛОГ   корень zapret (иначе ZAPRET_ROOT, текущий каталог, каталог exe)
@@ -89,6 +94,16 @@ func main() {
 
 	if len(args) == 1 && args[0] == "version" {
 		fmt.Println("zapretctl", appVersion)
+		return
+	}
+
+	// Процесс службы Windows «zapret» (см. winservice.Install): диспетчер
+	// служб запускает его с готовыми путями — корень zapret не ищется.
+	if len(args) >= 4 && args[0] == winws.ServiceHostCommand {
+		if err := winws.ServiceHost(winservice.Name, args[1], args[2], args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, "ошибка:", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -127,6 +142,8 @@ func main() {
 		err = cmdDump(layout, rest)
 	case "run":
 		err = cmdRun(layout, rest)
+	case "start":
+		err = cmdStart()
 	case "stop":
 		err = stopZapret()
 		if err == nil {
@@ -249,7 +266,28 @@ func cmdRun(l zapret.Layout, rest []string) error {
 	if err != nil {
 		return err
 	}
-	if err := ensureCanRun(l); err != nil {
+	active, err := serviceActive()
+	if err != nil {
+		return err
+	}
+	if active {
+		// Работающая служба и ручной движок вместе не нужны: вручную запускаем
+		// только вместо неё, а обратно службу поднимает zapretctl start.
+		fmt.Println("Служба zapret запущена: вручную движок можно запустить только вместо неё.")
+		fmt.Println("После ручного запуска служба не поднимется сама (вернуть её: zapretctl start).")
+		if !winservice.IsElevated() {
+			return errors.New("для остановки службы нужны права администратора")
+		}
+		ans, ok := readLine(bufio.NewReader(os.Stdin), "Остановить службу и запустить вручную? [y/N]: ")
+		if !ok || !isYes(ans) {
+			return errors.New("ручной запуск отменён: служба zapret продолжает работать")
+		}
+		if err := winservice.Stop(); err != nil {
+			return err
+		}
+		fmt.Println("Служба zapret остановлена.")
+	}
+	if err := ensureCanRun(); err != nil {
 		return err
 	}
 	if !winservice.IsElevated() {
@@ -286,11 +324,41 @@ func cmdStatus() error {
 			fmt.Printf("%-10s %s\n", name, state)
 		}
 	}
+	if strategy := winservice.Strategy(); strategy != "" {
+		fmt.Printf("стратегия службы: %s\n", strategy)
+	}
 	if winws.Running() {
 		fmt.Println("winws.exe   запущен")
 	} else {
 		fmt.Println("winws.exe   не запущен")
 	}
+	return nil
+}
+
+// cmdStart запускает установленную службу zapret — например, после ручного
+// запуска, который её остановил.
+func cmdStart() error {
+	state, installed, err := winservice.Query(winservice.Name)
+	if err != nil {
+		return err
+	}
+	if !installed {
+		return errors.New("служба zapret не установлена: zapretctl install ИМЯ")
+	}
+	if state == "RUNNING" {
+		fmt.Println("служба zapret уже запущена.")
+		return nil
+	}
+	if winws.Running() {
+		return errors.New("winws.exe уже запущен — сначала остановите его: zapretctl stop")
+	}
+	if !winservice.IsElevated() {
+		return errors.New("запуск службы требует прав администратора")
+	}
+	if err := winservice.Start(); err != nil {
+		return err
+	}
+	fmt.Println("служба zapret запущена.")
 	return nil
 }
 

@@ -5,6 +5,8 @@ package winservice
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -12,6 +14,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"zapretctl/internal/winws"
 	"zapretctl/internal/zapret"
 )
 
@@ -32,13 +35,20 @@ func IsElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
 
-// Install (пере)создаёт службу zapret с командной строкой winws.exe+args,
-// ставит автозапуск и запускает её. Нужны права администратора. Если службу
-// не удалось запустить, она удаляется. strategyName запоминается в реестре
-// (см. Strategy), чтобы автообновление могло переустановить службу.
+// Install (пере)создаёт службу zapret, ставит автозапуск и запускает её.
+// Служба запускается через zapretctl (winws.ServiceHostCommand): её процесс
+// держит псевдоконсоль движка и пишет вывод движка в utils\logs. Поэтому
+// zapretctl.exe должен оставаться на месте, пока служба установлена. Нужны
+// права администратора. Если службу не удалось запустить, она удаляется.
+// strategyName запоминается в реестре (см. Strategy), чтобы автообновление
+// могло переустановить службу.
 func Install(layout zapret.Layout, strategyName string, args []string) error {
 	if err := layout.EnsureUserLists(); err != nil {
 		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("путь к zapretctl: %w", err)
 	}
 	m, err := mgr.Connect()
 	if err != nil {
@@ -52,11 +62,12 @@ func Install(layout zapret.Layout, strategyName string, args []string) error {
 
 	// mgr.CreateService сам экранирует и путь, и каждый аргумент
 	// (syscall.EscapeArg), поэтому передаём их как есть.
-	s, err := m.CreateService(Name, layout.WinwsPath(), mgr.Config{
+	serviceArgs := append([]string{winws.ServiceHostCommand, filepath.Join(layout.Utils, "logs"), layout.WinwsPath()}, args...)
+	s, err := m.CreateService(Name, self, mgr.Config{
 		DisplayName: DisplayName,
 		Description: Description,
 		StartType:   mgr.StartAutomatic,
-	}, args...)
+	}, serviceArgs...)
 	if err != nil {
 		return fmt.Errorf("создание службы %s: %w", Name, err)
 	}

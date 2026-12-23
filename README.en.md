@@ -143,7 +143,13 @@ needed.
   Adguard, Killer, Intel Connectivity Network, Check Point, SmartByte, Cyrillic
   in the path, OneDrive, VPN services, the WinDivert driver, Secure DNS, hosts
   and YouTube, a hung WinDivert, competing bypass tools
-  (GoodbyeDPI/discordfix_zapret/winws1/winws2).
+  (GoodbyeDPI/discordfix_zapret/winws1/winws2); the last engine log —
+  known winws messages are turned into hints (engine files missing, access
+  denied, `general*.bat` and the engine from different versions, etc.).
+- After the distribution is updated, the Home tab shows the card
+  “Distribution updated”: the previous strategy may have stopped working —
+  “Run tests” or “Don't remind me again”. It disappears after the first run
+  of the tests.
 - At the bottom — the background task panel: progress bar, cancel, log, “Hide”.
 - All long operations (tests, updates, service installation) run in
   goroutines; the UI polls their state, so the window does not hang.
@@ -158,6 +164,13 @@ and no TCP port are created**. The GUI has nothing to do with a proxy on
 `127.0.0.1` (for example TgWsProxy on 1080). Links from the interface open only
 on `github.com`; changing hosts and starting winws.exe happen only by an
 explicit user action.
+
+Only the zapretctl page itself can run a script in the window. It carries a
+CSP with a one-time nonce — Go issues it to every `<script>` when assembling
+the page, so a foreign text (a strategy name, a log line), even if it gets
+into the markup, does not become a script. The bridge accepts calls only from
+the document loaded by zapretctl itself, and leaving the window for another
+address (a link, a file dropped into the window) is cancelled.
 
 ## CLI commands
 
@@ -193,6 +206,7 @@ explicit user action.
 | `remove-conflicts` | remove competing bypass tools: GoodbyDPI, discordfix_zapret, winws1/winws2 (admin required) |
 | `enable-timestamps` | enable TCP timestamps (admin required) |
 | `gui` | open the WebView2 window from the console build |
+| `autostart [on\|off]` | starting the zapretctl window at sign-in to Windows: without an argument — show, `on`/`off` — turn on/off (the Run key of the current user, no administrator needed) |
 | `setup [FOLDER]` | first-run setup: download the latest distribution release into FOLDER (by default `%ProgramData%\zapretctl\zapret`), move the zapretctl files to `%ProgramData%\zapretctl`, create a Start menu shortcut |
 | `menu` | terminal menu |
 | `help` | help |
@@ -465,6 +479,16 @@ by buttons (with a confirmation), in the CLI — by the commands
 `clear-discord-cache`, `remove-windivert`, `remove-conflicts`,
 `enable-timestamps`; they work without a distribution nearby too.
 
+A separate check is “Engine log”: the last `utils\logs\winws-*.log` is read
+and the frequent winws messages are turned into hints — engine files missing
+(`WinDivert.dll`, `cygwin1.dll`), access denied (an administrator is needed),
+WinDivert did not open, `general*.bat` and the engine from different versions,
+a missing domain or IP list file, a lua script without the needed function.
+The line `windivert initialized` means the capture works, the check is green.
+No logs yet (zapret has not been started through zapretctl) is a warning, not
+an error. If the engine error contains Cyrillic, moving the distribution to a
+folder without Cyrillic is suggested additionally.
+
 ## Structure
 
 ```
@@ -476,7 +500,8 @@ zapretctl/
   cmd/zapretctl/tests.go        running strategies, reports, DPI/standard
   cmd/zapretctl/gui.go          WebView2 window, single-instance, UAC restart
   cmd/zapretctl/gui_api.go      JSON API for the window, background jobs, filters
-  cmd/zapretctl/gui_assets/     index.html, style.css, app.js (embed)
+  cmd/zapretctl/gui_assets/     index.html, style.css, app.js, tray icons (embed)
+  cmd/mkicons/main.go           tray icons by the state of zapret (go run ./cmd/mkicons)
   cmd/zapretctl/gui_default_*   behaviour without arguments (gui tag)
   internal/zapret/layout.go     root, paths, Game Filter, IPSet Filter, auto-check
   internal/strategy/bat.go      parsing general*.bat → Strategy{Name, Args}
@@ -487,12 +512,13 @@ zapretctl/
   internal/dpi/                 DPI checkers (suite.v2.json)
   internal/listmerge/           three-way merge of lists (merges upstream, keeps user entries)
   internal/appupdate/            self-update of zapretctl and returning the previous version
-  internal/diag/                non-destructive diagnostics
+  internal/autostart/           starting the window at sign-in to Windows (the Run key)
+  internal/diag/                non-destructive diagnostics (engine.go — hints by the engine log)
   internal/i18n/                English texts of the window (a dictionary without dependencies)
   internal/fileutil/            atomic file writing (temporary file + rename)
   internal/sitelist/            checking sites and auto-adding to hostlist/ipset
   internal/winproc/             hiding console windows of child processes
-  third_party/go-webview2/      a fork of go-webview2 (HRESULT check fixed)
+  third_party/go-webview2/      a fork of go-webview2 (HRESULT check, the bridge and navigation of the window)
 ```
 
 ### Why the project has a fork of go-webview2
@@ -501,7 +527,15 @@ In `third_party/go-webview2/pkg/edge/chromium.go` the HRESULT check is fixed:
 the library checked `int64(res) < 0`, because of which a 32-bit error code
 `0x8000xxxx` looked positive and instead of an error message there was a
 nil-pointer panic. Now `int32(res) < 0` is checked and the real codes are
-printed. Connected through
+printed.
+
+The same place adds three things the library does not have:
+`WebViewOptions.TrustedSource` — the `Bind` bridge discards calls from
+documents with a foreign address; `NavigationStartingCallback` — cancelling
+leaving the window for another address; and `WindowOptions.Hidden` — a window
+that starts minimized to the tray is not shown at all, otherwise it would
+flash before minimizing. Without `TrustedSource` the library behaves as
+before. Connected through
 `replace github.com/jchv/go-webview2 => ./third_party/go-webview2`.
 
 ## Known limitations
@@ -523,18 +557,34 @@ printed. Connected through
 
 - `zapretctl.json` in the zapret root: the selected strategy,
   `autoInstallUpdates`, theme (`dark`/`light`), `lang` (`ru`/`en` — the window
-  language), `testInit`, `testTimeout`, `testWorkers`, `siteTimeout`,
-  `siteAdd`. The file is read/written through the Go API, so the choice is
-  preserved between starts (localStorage is unavailable on a WebView2 data:
-  page). The auto-update is enabled by default: the GUI checks the version at
-  start and every 6 hours; when a new version is found, the `auto-update` job
-  starts.
+  language), `startHidden` (start minimized to the tray), `testsRecommended`
+  (the “Distribution updated” card), `testInit`, `testTimeout`, `testWorkers`,
+  `siteTimeout`, `siteAdd`. The file is read/written through the Go API, so
+  the choice is preserved between starts (localStorage is unavailable on a
+  WebView2 data: page). The auto-update is enabled by default: the GUI checks
+  the version at start and every 6 hours; when a new version is found, the
+  `auto-update` job starts.
 - The light theme is switched by the button in the side bar; the hotkeys
   Ctrl+1…6 switch the tabs.
 - Tray: an icon with the menu “Open window”, “Minimize window”, “Exit”; the
   side bar has the “Minimize to tray” button. If the environment has no access
   to Shell_NotifyIcon, minimizing is disabled so that the window cannot be
   lost. Closing the window with the cross, as before, quits the application.
+- The tray icon shows the state of zapret with a colored circle: green — the
+  service is running, yellow — the engine is started manually, red — the
+  service is installed but not running, grey — zapret is not running; the
+  icon tooltip says the same in words. The state is checked every 5 seconds.
+- While the window is minimized to the tray, a finished background job
+  (tests, an update, installing the service) is reported by a notification
+  from the icon: “done”, “cancelled” or the error text. It is shown by
+  Windows, so in the “Do not disturb” mode or with notifications turned off
+  it is not visible.
+- The “zapretctl window” panel on the Home tab: “Start with Windows” is the
+  `zapretctl` value in the `Run` key of the current user (`zapretctl autostart`
+  in the console), no administrator rights are needed. It starts the window
+  itself, not the bypass: the zapret service starts the bypass at sign-in to
+  Windows. “start minimized to the tray” — at sign-in only the tray icon is
+  shown; if the tray has not come up, the window opens after 5 seconds.
 - The Home tab shows the actual service command (`ImagePath` from the service
   key in the registry: `QueryServiceConfig` for full-strategy command lines of
   5–7 KB fails with error 1734), the “Show last log” button (the last ~64 KB
@@ -552,7 +602,8 @@ printed. Connected through
   — the page, the window title and the tray menu; the choice is saved to
   `zapretctl.json` (`lang`), including the one made in the first-run window.
 - The English texts are the project's own dictionary in `internal/i18n`
-  (`dict_ui.go`, `dict_jobs.go`, `dict_diag.go`) — no third-party
+  (`dict_ui.go`, `dict_jobs.go`, `dict_diag.go`, `dict_errors.go`) — no
+  third-party
   dependencies. Russian is the source: the page is translated by the exact
   text of a node or by a template with substitutions (`Скачано {0} из {1} МБ`).
 - The tests keep the dictionary in order: every dictionary entry must be a

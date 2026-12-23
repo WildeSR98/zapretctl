@@ -68,6 +68,9 @@ func runGUI(layout zapret.Layout) {
 			Width:  1180,
 			Height: 800,
 			Center: true,
+			// 1 — идентификатор иконки в ресурсах exe (cmd/zapretctl/winres);
+			// в сборке без ресурсов остаётся системная иконка.
+			IconId: 1,
 		},
 	})
 	if w == nil {

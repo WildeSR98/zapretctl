@@ -1,0 +1,31 @@
+{
+  "RT_GROUP_ICON": {
+    "#1": {
+      "0000": [
+        "icon.png",
+        "icon16.png"
+      ]
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "fixed": {
+          "file_version": "0.0.0.0",
+          "product_version": "0.0.0.0"
+        },
+        "info": {
+          "0409": {
+            "CompanyName": "WildeSR98",
+            "FileDescription": "zapretctl — управление zapret-discord-youtube",
+            "FileVersion": "0.0.0",
+            "InternalName": "zapretctl",
+            "LegalCopyright": "© 2026 WildeSR98, лицензия MIT",
+            "ProductName": "zapretctl",
+            "ProductVersion": "0.0.0"
+          }
+        }
+      }
+    }
+  }
+}

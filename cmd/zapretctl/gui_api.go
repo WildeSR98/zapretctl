@@ -364,6 +364,7 @@ func (a *guiApp) status() (any, error) {
 	data := map[string]any{
 		"root":         l.Root,
 		"version":      version,
+		"appVersion":   appVersion,
 		"hostsPath":    update.HostsPath(),
 		"elevated":     winservice.IsElevated(),
 		"winwsRunning": winws.Running(),

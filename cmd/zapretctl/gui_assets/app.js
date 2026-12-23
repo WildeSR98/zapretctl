@@ -197,7 +197,7 @@ function setCard(id, value, sub, dotClass) {
 
 function applyStatus(st) {
   state.status = st;
-  $("versionLine").textContent = "zapret " + (st.version || "?");
+  $("versionLine").textContent = "zapretctl " + (st.appVersion || "?") + " · zapret " + (st.version || "?");
 
   const badge = $("elevatedBadge");
   if (st.elevated) {

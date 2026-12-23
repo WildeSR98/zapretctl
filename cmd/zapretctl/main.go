@@ -36,6 +36,7 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   run ИМЯ                       запустить winws.exe со стратегией (как general.bat)
   stop                          завершить все winws.exe
   status                        состояние служб zapret/WinDivert и процесса winws.exe
+  version                       версия zapretctl
   install ИМЯ                   (пере)создать и запустить службу "zapret" (нужен админ)
   uninstall                     остановить и удалить службу "zapret" (нужен админ)
   game-filter [off|all|tcp|udp] показать или изменить Game Filter
@@ -83,6 +84,11 @@ func main() {
 			fmt.Println(winws.HostErrorPrefix + err.Error())
 			os.Exit(1)
 		}
+		return
+	}
+
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Println("zapretctl", appVersion)
 		return
 	}
 

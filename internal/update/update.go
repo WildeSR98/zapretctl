@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"time"
 
-	"zapretctl/internal/fileutil"
 	"zapretctl/internal/zapret"
 )
 
@@ -47,20 +45,12 @@ func FetchIpset(ctx context.Context) ([]byte, error) {
 	return body, nil
 }
 
-// StoreIpset атомарно заменяет lists\ipset-all.txt.
-func StoreIpset(layout zapret.Layout, body []byte) error {
-	return fileutil.WriteAtomic(filepath.Join(layout.Lists, "ipset-all.txt"), body, 0o644)
-}
-
-// Ipset скачивает список IP и атомарно заменяет lists\ipset-all.txt.
-// Возвращает размер нового файла в байтах.
-func Ipset(ctx context.Context, layout zapret.Layout) (int, error) {
+// Ipset скачивает список IP и вливает его в lists\ipset-all.txt: добавленное
+// пользователем сохраняется, записи, удалённые upstream, уходят.
+func Ipset(ctx context.Context, layout zapret.Layout) (ListUpdate, error) {
 	body, err := FetchIpset(ctx)
 	if err != nil {
-		return 0, err
+		return ListUpdate{}, err
 	}
-	if err := StoreIpset(layout, body); err != nil {
-		return 0, err
-	}
-	return len(body), nil
+	return MergeIpset(layout, ListsBackupDir(layout), body)
 }

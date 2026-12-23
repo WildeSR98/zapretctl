@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,12 +21,6 @@ var RepoHostLists = []string{
 	"list-google.txt",
 	"list-exclude.txt",
 	"ipset-exclude.txt",
-}
-
-// ListUpdate — результат обновления одного файла.
-type ListUpdate struct {
-	Name  string `json:"name"`
-	Bytes int    `json:"bytes"`
 }
 
 // FetchedList — скачанный, но ещё не записанный список.
@@ -80,83 +72,39 @@ func fetchHostListsFrom(ctx context.Context, baseURL string) ([]FetchedList, err
 	return files, nil
 }
 
-// StoreHostLists заменяет файлы в lists скачанными списками: сначала пишутся
-// все временные файлы, и только потом заменяются цели.
-func StoreHostLists(layout zapret.Layout, files []FetchedList) ([]ListUpdate, error) {
-	if err := os.MkdirAll(layout.Lists, 0o755); err != nil {
-		return nil, err
-	}
-	type pending struct {
-		name string
-		tmp  string
-		size int
-	}
-	var pend []pending
-	cleanup := func() {
-		for _, p := range pend {
-			_ = os.Remove(p.tmp)
-		}
-	}
-	for _, f := range files {
-		tmp, err := os.CreateTemp(layout.Lists, ".zapretctl-list-*.tmp")
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-		name := tmp.Name()
-		if _, err := tmp.Write(f.Data); err != nil {
-			tmp.Close()
-			os.Remove(name)
-			cleanup()
-			return nil, err
-		}
-		if err := tmp.Close(); err != nil {
-			os.Remove(name)
-			cleanup()
-			return nil, err
-		}
-		_ = os.Chmod(name, 0o644)
-		pend = append(pend, pending{name: f.Name, tmp: name, size: len(f.Data)})
-	}
-	updates := make([]ListUpdate, 0, len(pend))
-	for i, p := range pend {
-		dst := filepath.Join(layout.Lists, p.name)
-		if err := os.Rename(p.tmp, dst); err != nil {
-			for _, rest := range pend[i:] {
-				_ = os.Remove(rest.tmp)
-			}
-			return updates, fmt.Errorf("замена %s: %w", p.name, err)
-		}
-		updates = append(updates, ListUpdate{Name: p.name, Bytes: p.size})
-	}
-	return updates, nil
-}
-
-// UpdateHostLists скачивает репозитарные hostlist/исключения и атомарно
-// заменяет ими файлы в lists. Если хотя бы один файл не скачался или пуст,
-// ни один файл не изменяется.
-func UpdateHostLists(ctx context.Context, layout zapret.Layout) ([]ListUpdate, error) {
-	files, err := FetchHostLists(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return StoreHostLists(layout, files)
-}
-
-// UpdateLists обновляет ipset и списки узлов как единое целое: сначала
-// скачивается всё, и только затем файлы заменяются.
-func UpdateLists(ctx context.Context, layout zapret.Layout) (ipsetSize int, hostLists []ListUpdate, err error) {
+// UpdateLists скачивает ipset и списки узлов и вливает их в локальные файлы
+// (см. mergeFile). Сначала скачивается всё: если хотя бы один файл не
+// скачался или пуст, ни один локальный файл не изменяется. Backup — каталог
+// резервных копий изменённых файлов, пустой, если ничего не изменилось.
+func UpdateLists(ctx context.Context, layout zapret.Layout) (ListsResult, error) {
+	var res ListsResult
 	ipset, err := FetchIpset(ctx)
 	if err != nil {
-		return 0, nil, err
+		return res, err
 	}
 	files, err := FetchHostLists(ctx)
 	if err != nil {
-		return 0, nil, err
+		return res, err
 	}
-	if err := StoreIpset(layout, ipset); err != nil {
-		return 0, nil, err
+	backup := ListsBackupDir(layout)
+	if res.Ipset, err = MergeIpset(layout, backup, ipset); err != nil {
+		return res, err
 	}
-	hostLists, err = StoreHostLists(layout, files)
-	return len(ipset), hostLists, err
+	if res.Hosts, err = MergeHostLists(layout, backup, files); err != nil {
+		return res, err
+	}
+	res.Backup = backup
+	if !res.Ipset.Changed && !anyChanged(res.Hosts) {
+		res.Backup = ""
+	}
+	return res, nil
+}
+
+func anyChanged(updates []ListUpdate) bool {
+	for _, u := range updates {
+		if u.Changed {
+			return true
+		}
+	}
+	return false
 }

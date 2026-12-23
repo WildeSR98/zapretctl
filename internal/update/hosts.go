@@ -3,13 +3,19 @@ package update
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"zapretctl/internal/fileutil"
+	"zapretctl/internal/listmerge"
+	"zapretctl/internal/zapret"
 )
 
 // HostsURL — тот же адрес, что в :hosts_update из service.bat.
@@ -43,41 +49,10 @@ func FetchHosts(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(body) == 0 {
+	if len(strings.Fields(string(body))) == 0 {
 		return nil, fmt.Errorf("скачивание hosts: получен пустой файл")
 	}
-	first, _ := firstLastNonEmpty(body)
-	if first == "" {
-		return nil, fmt.Errorf("скачивание hosts: в файле нет ни одной строки")
-	}
 	return body, nil
-}
-
-// firstLastNonEmpty возвращает первую и последнюю непустые строки блока —
-// именно их наличие в hosts проверяет оригинальный :hosts_update.
-func firstLastNonEmpty(block []byte) (first, last string) {
-	for _, line := range strings.Split(strings.ReplaceAll(string(block), "\r\n", "\n"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if first == "" {
-			first = line
-		}
-		last = line
-	}
-	return first, last
-}
-
-// HostsNeedsUpdate сообщает, что в текущем hosts нет первой или последней
-// непустой строки рекомендуемого блока.
-func HostsNeedsUpdate(existing, block []byte) bool {
-	first, last := firstLastNonEmpty(block)
-	if first == "" {
-		return false
-	}
-	s := string(existing)
-	return !strings.Contains(s, first) || !strings.Contains(s, last)
 }
 
 const (
@@ -132,21 +107,50 @@ func findHostsBlock(existing []byte) (start, end int, ok bool) {
 	return start, end, true
 }
 
-// ApplyHosts сохраняет резервную копию hosts, ставит блок между маркерами
-// zapretctl и возвращает путь к резервной копии. Нужны права на запись в
-// системный hosts.
-func ApplyHosts(path string, block []byte) (backupPath string, err error) {
+// HostsUpdate считает, что изменит в hosts скачанный блок (см. MergeHosts).
+// Ничего не пишет: прежняя версия блока запоминается только в ApplyHosts.
+func HostsUpdate(layout zapret.Layout, existing, block []byte) (listmerge.Result, error) {
+	base, err := readHostsBase(layout)
+	if err != nil {
+		return listmerge.Result{}, err
+	}
+	_, res := MergeHosts(existing, base, block)
+	return res, nil
+}
+
+// ApplyHosts сохраняет резервную копию hosts, вливает скачанный блок между
+// маркеры zapretctl и запоминает его как прежнюю версию upstream. Нужны права
+// на запись в системный hosts. Возвращает путь к резервной копии и итог
+// слияния.
+func ApplyHosts(layout zapret.Layout, path string, block []byte) (backupPath string, res listmerge.Result, err error) {
 	existing, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("чтение %s: %w", path, err)
+		return "", res, fmt.Errorf("чтение %s: %w", path, err)
+	}
+	base, err := readHostsBase(layout)
+	if err != nil {
+		return "", res, err
 	}
 	backupPath = path + ".zapretctl.bak"
 	if err := os.WriteFile(backupPath, existing, 0o644); err != nil {
-		return "", fmt.Errorf("создание резервной копии %s: %w", backupPath, err)
+		return "", res, fmt.Errorf("создание резервной копии %s: %w", backupPath, err)
 	}
-	merged := PutHostsBlock(existing, block)
-	if err := os.WriteFile(path, merged, 0o644); err != nil {
-		return "", fmt.Errorf("запись %s: %w", path, err)
+	merged, res := MergeHosts(existing, base, block)
+	if res.Changed {
+		if err := os.WriteFile(path, merged, 0o644); err != nil {
+			return backupPath, res, fmt.Errorf("запись %s: %w", path, err)
+		}
 	}
-	return backupPath, nil
+	if err := fileutil.WriteAtomic(HostsBaseFile(layout), block, 0o644); err != nil {
+		return backupPath, res, fmt.Errorf("запись прежней версии блока hosts: %w", err)
+	}
+	return backupPath, res, nil
+}
+
+func readHostsBase(layout zapret.Layout) ([]byte, error) {
+	base, err := os.ReadFile(HostsBaseFile(layout))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("чтение прежней версии блока hosts: %w", err)
+	}
+	return base, nil
 }

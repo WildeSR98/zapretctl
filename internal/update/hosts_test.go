@@ -5,25 +5,51 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"zapretctl/internal/zapret"
 )
 
 const sampleHostsBlock = "149.154.167.220 my.telegram.org\n" +
 	"162.159.138.232 discord.com\n" +
 	"162.159.135.232 cdn.discordapp.com\n\n"
 
-func TestHostsNeedsUpdate(t *testing.T) {
+// TestMergeHosts: блок между маркерами сливается с новой версией upstream —
+// добавленное пользователем остаётся, удалённое upstream уходит, записи вне
+// блока не дублируются.
+func TestMergeHosts(t *testing.T) {
 	existing := []byte("127.0.0.1 localhost\n::1 localhost\n")
-	if !HostsNeedsUpdate(existing, []byte(sampleHostsBlock)) {
-		t.Error("без записей блока должно требоваться обновление")
+
+	// Блока ещё нет: весь скачанный блок новый.
+	merged, res := MergeHosts(existing, nil, []byte(sampleHostsBlock))
+	if !res.Changed || res.Added != 3 || !strings.Contains(string(merged), "162.159.138.232 discord.com") {
+		t.Fatalf("первая установка: %+v, %q", res, merged)
 	}
-	updated := PutHostsBlock(existing, []byte(sampleHostsBlock))
-	if HostsNeedsUpdate(updated, []byte(sampleHostsBlock)) {
-		t.Error("после добавления блока обновление не требуется")
+	// Записи, уже стоящие в hosts вне блока, повторно не добавляются.
+	_, res = MergeHosts([]byte("127.0.0.1 localhost\n162.159.138.232 discord.com\n"), nil, []byte(sampleHostsBlock))
+	if res.Added != 2 {
+		t.Errorf("записи вне блока продублированы: %+v", res)
 	}
-	// Достаточно только первой и последней непустых строк — как в service.bat.
-	partial := []byte("149.154.167.220 my.telegram.org\n162.159.135.232 cdn.discordapp.com\n")
-	if HostsNeedsUpdate(partial, []byte(sampleHostsBlock)) {
-		t.Error("первая и последняя строки уже есть — обновление не требуется")
+
+	// Блок есть, у него есть пользовательская запись; upstream удалил discord.com.
+	upstream := "149.154.167.220 my.telegram.org\n162.159.138.232 discord.com\n"
+	withUser := string(PutHostsBlock(existing, []byte(upstream+"10.9.9.9 mine.example\n")))
+	next := "149.154.167.220 my.telegram.org\n162.159.135.232 cdn.discordapp.com\n"
+	merged, res = MergeHosts([]byte(withUser), []byte(upstream), []byte(next))
+	if res.Removed != 1 || res.Kept != 1 || res.Added != 1 {
+		t.Fatalf("слияние: %+v", res)
+	}
+	got := string(merged)
+	for _, want := range []string{"127.0.0.1 localhost\n", "10.9.9.9 mine.example\r\n", "162.159.135.232 cdn.discordapp.com\r\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("в hosts нет %q: %q", want, got)
+		}
+	}
+	if strings.Contains(got, "162.159.138.232 discord.com") || strings.Count(got, hostsBegin) != 1 {
+		t.Errorf("удалённая upstream запись осталась или блок продублирован: %q", got)
+	}
+	// Маркеры — не записи: повторное слияние с той же версией ничего не меняет.
+	if _, res = MergeHosts(merged, []byte(next), []byte(next)); res.Changed {
+		t.Errorf("без изменений upstream блок переписан: %+v", res)
 	}
 }
 
@@ -70,21 +96,32 @@ func TestPutHostsBlockReplacesExisting(t *testing.T) {
 }
 
 func TestApplyHostsBackup(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "hosts")
+	layout := zapret.Layout{Utils: t.TempDir()}
+	path := filepath.Join(t.TempDir(), "hosts")
 	original := []byte("127.0.0.1 localhost\n")
 	if err := os.WriteFile(path, original, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	backup, err := ApplyHosts(path, []byte(sampleHostsBlock))
+	backup, res, err := ApplyHosts(layout, path, []byte(sampleHostsBlock))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(backup); string(got) != string(original) {
 		t.Errorf("резервная копия не совпадает с оригиналом: %q", got)
 	}
-	if got, _ := os.ReadFile(path); !strings.Contains(string(got), "162.159.135.232 cdn.discordapp.com") {
+	if got, _ := os.ReadFile(path); !res.Changed || !strings.Contains(string(got), "162.159.135.232 cdn.discordapp.com") {
 		t.Errorf("блок не записан: %q", got)
+	}
+	// Скачанная версия запомнена как база; повторное применение ничего не меняет.
+	if got, _ := os.ReadFile(HostsBaseFile(layout)); string(got) != sampleHostsBlock {
+		t.Errorf("база блока: %q", got)
+	}
+	before, _ := os.ReadFile(path)
+	if _, res, err := ApplyHosts(layout, path, []byte(sampleHostsBlock)); err != nil || res.Changed {
+		t.Errorf("повторное применение изменило hosts: %+v, %v", res, err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("hosts переписан: %q", after)
 	}
 }
 

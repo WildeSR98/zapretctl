@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/net/idna"
 
+	"zapretctl/internal/fileutil"
 	"zapretctl/internal/zapret"
 )
 
@@ -593,7 +594,7 @@ func saveAutoRecords(layout zapret.Layout, recs []AutoRecord) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(layout.Lists, AutoSitesFile), data)
+	return fileutil.WriteAtomic(filepath.Join(layout.Lists, AutoSitesFile), data, 0o644)
 }
 
 func addAutoRecord(layout zapret.Layout, rec AutoRecord) error {
@@ -731,37 +732,10 @@ func RemoveExactLines(path string, lines []string) (int, error) {
 		return 0, nil
 	}
 	out := strings.Join(kept, "\r\n")
-	if err := writeAtomic(path, []byte(out)); err != nil {
+	if err := fileutil.WriteAtomic(path, []byte(out), 0o644); err != nil {
 		return 0, err
 	}
 	return removed, nil
-}
-
-func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".zapretctl-list-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	_ = os.Chmod(name, 0o644)
-	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
 }
 
 func short(s string) string {

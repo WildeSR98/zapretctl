@@ -22,11 +22,18 @@ import (
 	"zapretctl/internal/zapret"
 )
 
-// Start запускает движок через скрытую псевдоконсоль и не ждёт его завершения.
-// Процесс переживает выход zapretctl: его вывод в utils\logs\winws-<дата>-<время>.log
-// пишет служебный процесс zapretctl (LogHostCommand), который живёт, пока
-// работает движок. Возвращает PID движка.
-func Start(layout zapret.Layout, args []string) (int, error) {
+// Start запускает стратегию strategyName движком этой сборки через скрытую
+// псевдоконсоль и не ждёт его завершения. Процесс переживает выход zapretctl:
+// его вывод в utils\logs\winws-<дата>-<время>.log пишет служебный процесс
+// zapretctl (LogHostCommand), который живёт, пока работает движок. Возвращает
+// PID движка. Имя стратегии попадает в командную строку служебного процесса —
+// по нему RestoreSnapshot перезапускает движок с текущими аргументами стратегии.
+func Start(layout zapret.Layout, strategyName string, args []string) (int, error) {
+	return startLogged(layout, strategyName, layout.WinwsPath(), args)
+}
+
+// startLogged запускает exe с аргументами так же, как Start, но любым движком.
+func startLogged(layout zapret.Layout, strategyName, exe string, args []string) (int, error) {
 	if err := layout.EnsureUserLists(); err != nil {
 		return 0, err
 	}
@@ -36,11 +43,11 @@ func Start(layout zapret.Layout, args []string) (int, error) {
 	}
 	pruneLogs(logDir, 30)
 	logPath := filepath.Join(logDir, "winws-"+time.Now().Format("20060102-150405")+".log")
-	exe, err := os.Executable()
+	self, err := os.Executable()
 	if err != nil {
 		return 0, fmt.Errorf("путь к zapretctl: %w", err)
 	}
-	host := exec.Command(exe, append([]string{LogHostCommand, logPath, layout.WinwsPath()}, args...)...)
+	host := exec.Command(self, append([]string{LogHostCommand, strategyName, logPath, exe}, args...)...)
 	host.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	pipe, err := host.StdoutPipe()
 	if err != nil {

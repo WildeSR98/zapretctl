@@ -144,7 +144,7 @@ func executeTests(ctx context.Context, l zapret.Layout, opt testOptions, logf fu
 		if snapErr != nil || len(snaps) == 0 {
 			return
 		}
-		if err := winws.RestoreSnapshot(snaps); err != nil {
+		if err := winws.RestoreSnapshot(l, snaps); err != nil {
 			logf("предупреждение: не все winws.exe восстановлены: %v\n", err)
 			return
 		}
@@ -170,7 +170,7 @@ func executeTests(ctx context.Context, l zapret.Layout, opt testOptions, logf fu
 		if err := winws.StopAll(); err != nil {
 			return outcome, err
 		}
-		if _, err := winws.Start(l, s.Expand(varsFor(l))); err != nil {
+		if _, err := winws.Start(l, s.Name, s.Expand(varsFor(l))); err != nil {
 			logf("  не удалось запустить: %v\n", err)
 			if progress != nil {
 				progress(idx+1, len(selected))

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"zapretctl/internal/fileutil"
 	"zapretctl/internal/sitelist"
 	"zapretctl/internal/strategy"
 	"zapretctl/internal/update"
@@ -118,7 +119,7 @@ func InstallLatest(ctx context.Context, layout zapret.Layout, logf func(string, 
 				logf("Служба zapret перезапущена.")
 			}
 		case manualRestore:
-			if err := winws.RestoreSnapshot(snaps); err != nil {
+			if err := winws.RestoreSnapshot(layout, snaps); err != nil {
 				logf("не удалось восстановить winws.exe: %v", err)
 			} else {
 				res.Restarted = true
@@ -161,7 +162,7 @@ func reinstallService(layout zapret.Layout, wasRunning bool, logf func(string, .
 		logf("Не удалось определить стратегию службы zapret — переустановите её (zapretctl install ИМЯ), иначе она запускается со старой командной строкой.")
 		return false
 	}
-	list, err := strategy.LoadDir(layout.Root)
+	list, _, err := strategy.LoadDir(layout.Root)
 	if err != nil {
 		logf("не удалось прочитать стратегии, служба zapret осталась со старой командной строкой: %v", err)
 		return false
@@ -226,7 +227,7 @@ func RollbackLast(layout zapret.Layout, logf func(string, ...any)) (Result, erro
 				res.Restarted = true
 			}
 		case manualRestore:
-			if err := winws.RestoreSnapshot(snaps); err != nil {
+			if err := winws.RestoreSnapshot(layout, snaps); err != nil {
 				logf("не удалось восстановить winws.exe: %v", err)
 			} else {
 				res.Restarted = true
@@ -286,7 +287,7 @@ func restoreManifest(layout zapret.Layout, backupDir string, m Manifest) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := writeFileAtomic(target, data, 0o644); err != nil {
+		if err := fileutil.WriteAtomic(target, data, 0o644); err != nil {
 			return err
 		}
 	}
@@ -419,7 +420,7 @@ func applyArchive(layout zapret.Layout, zipPath, from, to string) (stats archive
 		if mode == 0 {
 			mode = 0o644
 		}
-		if err := writeFileAtomic(target, data, mode); err != nil {
+		if err := fileutil.WriteAtomic(target, data, mode); err != nil {
 			return stats, err
 		}
 		if existed {
@@ -478,28 +479,4 @@ func sanitizePart(s string) string {
 		return "unknown"
 	}
 	return b.String()
-}
-
-func writeFileAtomic(target string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(target)
-	tmp, err := os.CreateTemp(dir, ".zapretctl-update-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	_ = os.Chmod(name, mode)
-	if err := os.Rename(name, target); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
 }

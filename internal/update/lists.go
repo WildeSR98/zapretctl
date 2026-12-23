@@ -31,20 +31,21 @@ type ListUpdate struct {
 	Bytes int    `json:"bytes"`
 }
 
-// UpdateHostLists скачивает репозитарные hostlist/исключения и атомарно
-// заменяет ими файлы в lists. Если хотя бы один файл не скачался или пуст,
-// ни один файл не изменяется.
-func UpdateHostLists(ctx context.Context, layout zapret.Layout) ([]ListUpdate, error) {
-	return updateHostListsFrom(ctx, layout, ListsRawBase)
+// FetchedList — скачанный, но ещё не записанный список.
+type FetchedList struct {
+	Name string
+	Data []byte
 }
 
-func updateHostListsFrom(ctx context.Context, layout zapret.Layout, baseURL string) ([]ListUpdate, error) {
+// FetchHostLists скачивает репозитарные hostlist/исключения. Если хотя бы
+// один файл не скачался или пуст, возвращается ошибка — целиком.
+func FetchHostLists(ctx context.Context) ([]FetchedList, error) {
+	return fetchHostListsFrom(ctx, ListsRawBase)
+}
+
+func fetchHostListsFrom(ctx context.Context, baseURL string) ([]FetchedList, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
-	type fetched struct {
-		name string
-		data []byte
-	}
-	var files []fetched
+	var files []FetchedList
 	for _, name := range RepoHostLists {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -74,12 +75,17 @@ func updateHostListsFrom(ctx context.Context, layout zapret.Layout, baseURL stri
 		if strings.HasPrefix(strings.TrimSpace(string(data)), "<") {
 			return nil, fmt.Errorf("%s: вместо списка получен HTML", name)
 		}
-		files = append(files, fetched{name: name, data: data})
+		files = append(files, FetchedList{Name: name, Data: data})
 	}
+	return files, nil
+}
+
+// StoreHostLists заменяет файлы в lists скачанными списками: сначала пишутся
+// все временные файлы, и только потом заменяются цели.
+func StoreHostLists(layout zapret.Layout, files []FetchedList) ([]ListUpdate, error) {
 	if err := os.MkdirAll(layout.Lists, 0o755); err != nil {
 		return nil, err
 	}
-	// Сначала пишем все временные файлы, и только потом заменяем цели.
 	type pending struct {
 		name string
 		tmp  string
@@ -98,7 +104,7 @@ func updateHostListsFrom(ctx context.Context, layout zapret.Layout, baseURL stri
 			return nil, err
 		}
 		name := tmp.Name()
-		if _, err := tmp.Write(f.data); err != nil {
+		if _, err := tmp.Write(f.Data); err != nil {
 			tmp.Close()
 			os.Remove(name)
 			cleanup()
@@ -110,7 +116,7 @@ func updateHostListsFrom(ctx context.Context, layout zapret.Layout, baseURL stri
 			return nil, err
 		}
 		_ = os.Chmod(name, 0o644)
-		pend = append(pend, pending{name: f.name, tmp: name, size: len(f.data)})
+		pend = append(pend, pending{name: f.Name, tmp: name, size: len(f.Data)})
 	}
 	updates := make([]ListUpdate, 0, len(pend))
 	for i, p := range pend {
@@ -124,4 +130,33 @@ func updateHostListsFrom(ctx context.Context, layout zapret.Layout, baseURL stri
 		updates = append(updates, ListUpdate{Name: p.name, Bytes: p.size})
 	}
 	return updates, nil
+}
+
+// UpdateHostLists скачивает репозитарные hostlist/исключения и атомарно
+// заменяет ими файлы в lists. Если хотя бы один файл не скачался или пуст,
+// ни один файл не изменяется.
+func UpdateHostLists(ctx context.Context, layout zapret.Layout) ([]ListUpdate, error) {
+	files, err := FetchHostLists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return StoreHostLists(layout, files)
+}
+
+// UpdateLists обновляет ipset и списки узлов как единое целое: сначала
+// скачивается всё, и только затем файлы заменяются.
+func UpdateLists(ctx context.Context, layout zapret.Layout) (ipsetSize int, hostLists []ListUpdate, err error) {
+	ipset, err := FetchIpset(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	files, err := FetchHostLists(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := StoreIpset(layout, ipset); err != nil {
+		return 0, nil, err
+	}
+	hostLists, err = StoreHostLists(layout, files)
+	return len(ipset), hostLists, err
 }

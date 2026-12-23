@@ -45,7 +45,7 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
                                 показать или переключить авто-проверку обновлений
   update-ipset                  скачать lists\ipset-all.txt из репозитория Flowseal
   update-lists                  обновить ipset и hostlist/исключения из репозитория
-  update-hosts [-apply]         проверить hosts; -apply — дописать блок автоматически
+  update-hosts [-apply]         проверить hosts; -apply — заменить блок между маркерами zapretctl
   check-site [-timeout 10s] [-no-add] URL...
                                 проверить сайты; если не загружается — добавить домен в
                                 list-general-user.txt, а IP — в ipset-all.txt
@@ -59,7 +59,7 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   gui                           открыть графическое окно WebView2 (без TCP-портов)
   menu                          интерактивное меню
   help                          эта справка
-  loghost ЛОГ ДВИЖОК [АРГУМЕНТЫ...]
+  loghost СТРАТЕГИЯ ЛОГ ДВИЖОК [АРГУМЕНТЫ...]
                                 служебная: держит псевдоконсоль движка и пишет его вывод
                                 в лог, пока движок работает (запускает сам zapretctl)
 
@@ -77,9 +77,9 @@ func main() {
 	args := flag.Args()
 
 	// Служебный процесс лога движка (см. winws.Start): запускается с готовыми
-	// путями и корень zapret не ищет.
-	if len(args) >= 3 && args[0] == winws.LogHostCommand {
-		if err := winws.LogHost(args[1], args[2], args[3:]); err != nil {
+	// путями и корень zapret не ищет. args[1] — имя стратегии для снимка.
+	if len(args) >= 4 && args[0] == winws.LogHostCommand {
+		if err := winws.LogHost(args[2], args[3], args[4:]); err != nil {
 			fmt.Println(winws.HostErrorPrefix + err.Error())
 			os.Exit(1)
 		}
@@ -181,7 +181,14 @@ func varsFor(l zapret.Layout) strategy.Vars {
 }
 
 func loadStrategies(l zapret.Layout) ([]strategy.Strategy, error) {
-	return strategy.LoadDir(l.Root)
+	list, skipped, err := strategy.LoadDir(l.Root)
+	if err != nil {
+		return nil, err
+	}
+	if len(skipped) > 0 {
+		fmt.Fprintf(os.Stderr, "предупреждение: пропущены *.bat без запуска winws: %s\n", strings.Join(skipped, ", "))
+	}
+	return list, nil
 }
 
 func findOne(l zapret.Layout, name string) (strategy.Strategy, error) {
@@ -252,7 +259,7 @@ func cmdRun(l zapret.Layout, rest []string) error {
 			fmt.Printf("Доступна новая версия zapret: %s (у вас %s) — %s%s\n", remote, local, update.ReleasesURL, remote)
 		}
 	}
-	pid, err := winws.Start(l, s.Expand(varsFor(l)))
+	pid, err := winws.Start(l, s.Name, s.Expand(varsFor(l)))
 	if err != nil {
 		return err
 	}
@@ -410,15 +417,11 @@ func cmdUpdateIpset(l zapret.Layout) error {
 func cmdUpdateLists(l zapret.Layout) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	n, err := update.Ipset(ctx, l)
+	n, updates, err := update.UpdateLists(ctx, l)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("ipset-all.txt обновлён (%d байт).\n", n)
-	updates, err := update.UpdateHostLists(ctx, l)
-	if err != nil {
-		return err
-	}
 	for _, u := range updates {
 		fmt.Printf("%s обновлён (%d байт).\n", u.Name, u.Bytes)
 	}
@@ -475,7 +478,7 @@ func cmdCheckSite(l zapret.Layout, rest []string) error {
 
 func cmdUpdateHosts(l zapret.Layout, rest []string) error {
 	fs := flag.NewFlagSet("update-hosts", flag.ContinueOnError)
-	apply := fs.Bool("apply", false, "автоматически дописать блок в hosts (нужны права администратора)")
+	apply := fs.Bool("apply", false, "автоматически обновить блок в hosts (нужны права администратора)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -483,7 +486,8 @@ func cmdUpdateHosts(l zapret.Layout, rest []string) error {
 }
 
 // runUpdateHosts — общая часть CLI и меню. Без apply только проверяет hosts и
-// сохраняет скачанный блок в utils\hosts.update.txt; с apply дописывает его.
+// сохраняет скачанный блок в utils\hosts.update.txt; с apply ставит его в
+// hosts между маркерами zapretctl (готовый блок заменяется на месте).
 func runUpdateHosts(l zapret.Layout, apply bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -507,7 +511,7 @@ func runUpdateHosts(l zapret.Layout, apply bool) error {
 	fmt.Printf("hosts требует обновления: в %s нет первой или последней строки блока.\n", hostsPath)
 	fmt.Printf("Скачанный блок сохранён: %s\n", candidate)
 	if !apply {
-		fmt.Println("Чтобы дописать блок автоматически (нужен админ): zapretctl update-hosts -apply")
+		fmt.Println("Чтобы обновить блок автоматически (нужен админ): zapretctl update-hosts -apply")
 		return nil
 	}
 	if !winservice.IsElevated() {
@@ -517,7 +521,7 @@ func runUpdateHosts(l zapret.Layout, apply bool) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Блок дописан в %s. Резервная копия: %s\n", hostsPath, backup)
+	fmt.Printf("Блок hosts обновлён: %s. Резервная копия: %s\n", hostsPath, backup)
 	return nil
 }
 

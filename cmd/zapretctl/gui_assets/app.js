@@ -479,7 +479,7 @@ function renderHostsResult(res) {
   $("hostsPathText").textContent = res.hostsPath || "—";
   const el = $("hostsStatusText");
   if (res.applied) {
-    el.textContent = "Блок дописан в hosts. Резервная копия: " + (res.backup || "—");
+    el.textContent = "Блок hosts обновлён. Резервная копия: " + (res.backup || "—");
     el.className = "small";
     el.style.color = "var(--ok)";
   } else if (res.needsUpdate) {
@@ -945,9 +945,9 @@ function wireEvents() {
   $("btnCheckHosts").addEventListener("click", () => startAction({ type: "update-hosts", apply: false }));
   $("btnApplyHosts").addEventListener("click", () => {
     openModal({
-      title: "Дописать блок в hosts?",
-      text: "В системный hosts будет добавлен блок записей Telegram/Discord между служебными маркерами. Прежний файл сохранится как hosts.zapretctl.bak. Действие требует прав администратора.",
-      okText: "Дописать",
+      title: "Обновить блок в hosts?",
+      text: "В системный hosts между служебными маркерами zapretctl будет добавлен блок записей Telegram/Discord (если блок уже стоит — заменится на месте). Прежний файл сохранится как hosts.zapretctl.bak. Действие требует прав администратора.",
+      okText: "Обновить",
       cancelText: "Отмена",
       onOk: () => { startAction({ type: "update-hosts", apply: true }); },
     });

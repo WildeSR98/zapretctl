@@ -16,7 +16,7 @@ func TestHostsNeedsUpdate(t *testing.T) {
 	if !HostsNeedsUpdate(existing, []byte(sampleHostsBlock)) {
 		t.Error("без записей блока должно требоваться обновление")
 	}
-	updated := AppendHostsBlock(existing, []byte(sampleHostsBlock))
+	updated := PutHostsBlock(existing, []byte(sampleHostsBlock))
 	if HostsNeedsUpdate(updated, []byte(sampleHostsBlock)) {
 		t.Error("после добавления блока обновление не требуется")
 	}
@@ -27,13 +27,13 @@ func TestHostsNeedsUpdate(t *testing.T) {
 	}
 }
 
-func TestAppendHostsBlock(t *testing.T) {
+func TestPutHostsBlock(t *testing.T) {
 	existing := []byte("127.0.0.1 localhost") // без перевода строки в конце
-	merged := string(AppendHostsBlock(existing, []byte(sampleHostsBlock)))
+	merged := string(PutHostsBlock(existing, []byte(sampleHostsBlock)))
 	if !strings.HasPrefix(merged, "127.0.0.1 localhost\r\n") {
 		t.Errorf("потеряно начало hosts: %q", merged[:30])
 	}
-	if !strings.Contains(merged, "# >>> zapret-discord-youtube hosts (added by zapretctl) >>>\r\n") {
+	if !strings.Contains(merged, hostsBegin+"\r\n") {
 		t.Error("нет маркера начала блока")
 	}
 	if !strings.Contains(merged, "149.154.167.220 my.telegram.org\r\n") {
@@ -41,6 +41,31 @@ func TestAppendHostsBlock(t *testing.T) {
 	}
 	if strings.Contains(merged, "\n\n#") {
 		t.Error("лишняя пустая строка перед маркером")
+	}
+}
+
+// TestPutHostsBlockReplacesExisting: повторное применение меняет содержимое
+// блока между маркерами, а не дописывает второй блок.
+func TestPutHostsBlockReplacesExisting(t *testing.T) {
+	first := PutHostsBlock([]byte("127.0.0.1 localhost\n10.0.0.1 after.txt\n"), []byte("1.1.1.1 old.example\n"))
+	// Блок всегда в конце файла — дописываем строку после него вручную.
+	hosts := append([]byte{}, first...)
+	hosts = append(hosts, []byte("10.0.0.2 tail.txt\r\n")...)
+
+	got := string(PutHostsBlock(hosts, []byte("2.2.2.2 new.example\n")))
+	if n := strings.Count(got, hostsBegin); n != 1 {
+		t.Errorf("блоков в файле: %d, ожидался 1", n)
+	}
+	if strings.Contains(got, "old.example") {
+		t.Errorf("старая запись осталась: %q", got)
+	}
+	for _, want := range []string{"127.0.0.1 localhost\n", "2.2.2.2 new.example\r\n", "10.0.0.2 tail.txt\r\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("в hosts нет %q: %q", want, got)
+		}
+	}
+	if strings.Index(got, "10.0.0.1 after.txt") > strings.Index(got, hostsBegin) {
+		t.Errorf("блок встал не на прежнее место: %q", got)
 	}
 }
 

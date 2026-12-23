@@ -16,7 +16,9 @@ import (
 	"zapretctl/internal/zapret"
 )
 
-const releaseAPIURL = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest"
+// releaseAPIURL — адрес GitHub API; переменная, чтобы тесты подставляли свой
+// сервер.
+var releaseAPIURL = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest"
 
 type releaseAsset struct {
 	Name   string `json:"name"`
@@ -143,18 +145,20 @@ func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(dow
 	if err := tmp.Close(); err != nil {
 		return res, err
 	}
+	// Архив проверяется до того, как займёт место прежнего. Без digest из
+	// GitHub целостность не подтвердить — обновление отклоняется.
+	sum := hex.EncodeToString(h.Sum(nil))
+	if asset.Digest == "" {
+		return res, fmt.Errorf("GitHub не вернул digest архива %s — обновление отклонено: целостность архива не проверить", asset.Name)
+	}
+	want := strings.ToLower(asset.Digest)
+	if !strings.HasPrefix(want, "sha256:") || strings.TrimPrefix(want, "sha256:") != sum {
+		return res, fmt.Errorf("SHA-256 архива не совпадает с digest из GitHub API (получено %s)", sum)
+	}
 	if err := os.Rename(tmpName, dst); err != nil {
 		return res, err
 	}
 	tmpName = "" // файл переименован — не удалять
-	sum := hex.EncodeToString(h.Sum(nil))
-	if asset.Digest != "" {
-		want := strings.ToLower(asset.Digest)
-		if !strings.HasPrefix(want, "sha256:") || strings.TrimPrefix(want, "sha256:") != sum {
-			_ = os.Remove(dst)
-			return res, fmt.Errorf("SHA-256 архива не совпадает с digest из GitHub API (получено %s)", sum)
-		}
-	}
 	if err := os.WriteFile(dst+".sha256", []byte(sum+"  "+filepath.Base(dst)+"\n"), 0o644); err != nil {
 		return res, err
 	}

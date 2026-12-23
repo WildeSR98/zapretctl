@@ -98,7 +98,7 @@ func runMenu(l zapret.Layout) {
 				fmt.Println("  ошибка:", err)
 			}
 		case "8":
-			ans, ok := readLine(in, "  Автоматически дописать блок в hosts? (y/N, Enter — только скачать): ")
+			ans, ok := readLine(in, "  Автоматически обновить блок в hosts? (y/N, Enter — только скачать): ")
 			if !ok {
 				continue
 			}

@@ -80,23 +80,61 @@ func HostsNeedsUpdate(existing, block []byte) bool {
 	return !strings.Contains(s, first) || !strings.Contains(s, last)
 }
 
-// AppendHostsBlock дописывает блок в конец hosts, обрамляя его маркерами
-// zapretctl, чтобы изменения можно было найти и удалить вручную.
-func AppendHostsBlock(existing, block []byte) []byte {
+const (
+	hostsBegin = "# >>> zapret-discord-youtube hosts (added by zapretctl) >>>"
+	hostsEnd   = "# <<< zapret-discord-youtube hosts (added by zapretctl) <<<"
+)
+
+// PutHostsBlock заменяет в hosts блок между маркерами zapretctl новым, а если
+// маркеров ещё нет — дописывает блок в конец.
+func PutHostsBlock(existing, block []byte) []byte {
+	marked := func() []byte {
+		normalized := strings.TrimRight(strings.ReplaceAll(strings.ReplaceAll(string(block), "\r\n", "\n"), "\r", "\n"), "\n")
+		return []byte(hostsBegin + "\r\n" + strings.ReplaceAll(normalized, "\n", "\r\n") + "\r\n" + hostsEnd + "\r\n")
+	}
+	if start, end, ok := findHostsBlock(existing); ok {
+		var out bytes.Buffer
+		out.Write(existing[:start])
+		out.Write(marked())
+		out.Write(existing[end:])
+		return out.Bytes()
+	}
 	var b bytes.Buffer
 	b.Write(existing)
 	if len(existing) > 0 && !bytes.HasSuffix(existing, []byte("\n")) {
 		b.WriteString("\r\n")
 	}
-	b.WriteString("\r\n# >>> zapret-discord-youtube hosts (added by zapretctl) >>>\r\n")
-	normalized := strings.TrimRight(strings.ReplaceAll(strings.ReplaceAll(string(block), "\r\n", "\n"), "\r", "\n"), "\n")
-	b.WriteString(strings.ReplaceAll(normalized, "\n", "\r\n"))
-	b.WriteString("\r\n# <<< zapret-discord-youtube hosts (added by zapretctl) <<<\r\n")
+	b.WriteString("\r\n")
+	b.Write(marked())
 	return b.Bytes()
 }
 
-// ApplyHosts сохраняет резервную копию hosts, дописывает блок и возвращает
-// путь к резервной копии. Нужны права на запись в системный hosts.
+// findHostsBlock возвращает границы блока между маркерами zapretctl — от
+// начала строки с открывающим маркером до конца строки с закрывающим.
+func findHostsBlock(existing []byte) (start, end int, ok bool) {
+	s := string(existing)
+	start = strings.Index(s, hostsBegin)
+	if start < 0 || start > 0 && s[start-1] != '\n' {
+		return 0, 0, false
+	}
+	rest := s[start+len(hostsBegin):]
+	end = strings.Index(rest, hostsEnd)
+	if end < 0 {
+		return 0, 0, false
+	}
+	end += start + len(hostsBegin) + len(hostsEnd)
+	switch {
+	case strings.HasPrefix(s[end:], "\r\n"):
+		end += 2
+	case strings.HasPrefix(s[end:], "\n"):
+		end++
+	}
+	return start, end, true
+}
+
+// ApplyHosts сохраняет резервную копию hosts, ставит блок между маркерами
+// zapretctl и возвращает путь к резервной копии. Нужны права на запись в
+// системный hosts.
 func ApplyHosts(path string, block []byte) (backupPath string, err error) {
 	existing, err := os.ReadFile(path)
 	if err != nil {
@@ -106,7 +144,7 @@ func ApplyHosts(path string, block []byte) (backupPath string, err error) {
 	if err := os.WriteFile(backupPath, existing, 0o644); err != nil {
 		return "", fmt.Errorf("создание резервной копии %s: %w", backupPath, err)
 	}
-	merged := AppendHostsBlock(existing, block)
+	merged := PutHostsBlock(existing, block)
 	if err := os.WriteFile(path, merged, 0o644); err != nil {
 		return "", fmt.Errorf("запись %s: %w", path, err)
 	}

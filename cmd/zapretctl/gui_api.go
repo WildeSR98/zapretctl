@@ -612,7 +612,7 @@ func (a *guiApp) action(req guiReq) (any, error) {
 			return nil, needAdminError("запуск winws.exe")
 		}
 		return a.startJob("run", "Запуск стратегии «"+s.Name+"»", func(ctx context.Context, j *guiJob) (any, error) {
-			pid, err := winws.Start(l, s.Expand(varsFor(l)))
+			pid, err := winws.Start(l, s.Name, s.Expand(varsFor(l)))
 			if err != nil {
 				return nil, err
 			}
@@ -731,16 +731,12 @@ func (a *guiApp) action(req guiReq) (any, error) {
 
 	case "update-lists":
 		return a.startJob("update-lists", "Обновление всех списков", func(ctx context.Context, j *guiJob) (any, error) {
-			j.logf("Скачиваю lists\\ipset-all.txt…")
-			n, err := update.Ipset(ctx, l)
+			j.logf("Скачиваю списки…")
+			n, updates, err := update.UpdateLists(ctx, l)
 			if err != nil {
 				return nil, err
 			}
 			j.logf("ipset-all.txt обновлён: %d байт.", n)
-			updates, err := update.UpdateHostLists(ctx, l)
-			if err != nil {
-				return nil, err
-			}
 			for _, u := range updates {
 				j.logf("%s обновлён: %d байт.", u.Name, u.Bytes)
 			}
@@ -830,7 +826,7 @@ func (a *guiApp) action(req guiReq) (any, error) {
 			}
 			res["applied"] = true
 			res["backup"] = backup
-			j.logf("Блок дописан в hosts. Резервная копия: %s", backup)
+			j.logf("Блок hosts обновлён. Резервная копия: %s", backup)
 			j.setMessage("hosts обновлён")
 			return res, nil
 		})
@@ -1026,7 +1022,7 @@ func (a *guiApp) fixSiteAction(req guiReq) (any, error) {
 			if err := winws.StopAll(); err != nil {
 				return nil, err
 			}
-			if err := winws.RestoreSnapshot(snaps); err != nil {
+			if err := winws.RestoreSnapshot(l, snaps); err != nil {
 				return nil, err
 			}
 			restarted = true
@@ -1036,7 +1032,7 @@ func (a *guiApp) fixSiteAction(req guiReq) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := winws.Start(l, s.Expand(varsFor(l))); err != nil {
+			if _, err := winws.Start(l, s.Name, s.Expand(varsFor(l))); err != nil {
 				return nil, err
 			}
 			restarted = true

@@ -26,7 +26,11 @@ func TestUpdateHostListsFrom(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(layout.Lists, "list-general.txt"), []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	updates, err := updateHostListsFrom(context.Background(), layout, srv.URL)
+	files, err := fetchHostListsFrom(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates, err := StoreHostLists(layout, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +69,7 @@ func TestUpdateHostListsAllOrNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(layout.Lists, "list-general.txt"), old, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := updateHostListsFrom(context.Background(), layout, srv.URL); err == nil {
+	if _, err := fetchHostListsFrom(context.Background(), srv.URL); err == nil {
 		t.Fatal("ожидалась ошибка из-за list-google.txt")
 	}
 	got, _ := os.ReadFile(filepath.Join(layout.Lists, "list-general.txt"))

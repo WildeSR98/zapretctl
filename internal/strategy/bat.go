@@ -5,6 +5,7 @@
 package strategy
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,12 +66,16 @@ func (s Strategy) Expand(v Vars) []string {
 	return out
 }
 
+// ErrNoEngine — в файле нет запуска winws: это не стратегия.
+var ErrNoEngine = errors.New("не найдена строка запуска winws.exe")
+
 // LoadDir загружает все *.bat из dir, кроме service*.bat, — тот же набор,
-// который предлагает установщик из service.bat.
-func LoadDir(dir string) ([]Strategy, error) {
+// который предлагает установщик из service.bat. Файл, который не запускает
+// winws, — не стратегия: он пропускается и возвращается вторым значением.
+func LoadDir(dir string) (list []Strategy, skipped []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []Strategy
 	for _, e := range entries {
@@ -84,7 +89,11 @@ func LoadDir(dir string) ([]Strategy, error) {
 		}
 		s, err := ParseBatFile(filepath.Join(dir, name))
 		if err != nil {
-			return nil, err
+			if errors.Is(err, ErrNoEngine) {
+				skipped = append(skipped, name)
+				continue
+			}
+			return nil, nil, err
 		}
 		out = append(out, s)
 	}
@@ -92,9 +101,12 @@ func LoadDir(dir string) ([]Strategy, error) {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	if len(out) == 0 {
-		return nil, fmt.Errorf("в %s нет ни одного *.bat со стратегиями", dir)
+		if len(skipped) > 0 {
+			return nil, nil, fmt.Errorf("в %s нет ни одного *.bat со стратегиями (пропущены без запуска winws: %s)", dir, strings.Join(skipped, ", "))
+		}
+		return nil, nil, fmt.Errorf("в %s нет ни одного *.bat со стратегиями", dir)
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 // Find ищет стратегию по имени без учёта регистра; ".bat" в конце можно не писать.
@@ -171,7 +183,7 @@ func ParseBatFile(path string) (Strategy, error) {
 			Args:   args,
 		}, nil
 	}
-	return Strategy{}, fmt.Errorf("%s: не найдена строка запуска winws.exe", filepath.Base(path))
+	return Strategy{}, fmt.Errorf("%s: %w", filepath.Base(path), ErrNoEngine)
 }
 
 // splitArgs разбирает аргументы по правилам Windows: кавычки могут стоять

@@ -73,7 +73,7 @@ func TestShippedStrategies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := LoadDir(root)
+	list, _, err := LoadDir(root)
 	if err != nil {
 		t.Skipf("general*.bat не найдены рядом с проектом: %v", err)
 	}
@@ -94,6 +94,45 @@ func TestShippedStrategies(t *testing.T) {
 		}
 	}
 	t.Logf("разобрано стратегий: %d", len(list))
+}
+
+// TestLoadDirSkipsForeignBat: чужой *.bat в корне не должен ломать загрузку
+// стратегий.
+func TestLoadDirSkipsForeignBat(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"general.bat":   "@echo off\r\nstart \"x\" /min \"%BIN%winws.exe\" --wf-tcp=80,443 --new\r\n",
+		"my-helper.bat": "@echo off\r\necho hello\r\n",
+		"service.bat":   "echo not a strategy\r\n",
+		"service-x.bat": "echo not a strategy\r\n",
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, skipped, err := LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "general" {
+		t.Fatalf("стратегии: %+v", list)
+	}
+	if len(skipped) != 1 || skipped[0] != "my-helper.bat" {
+		t.Errorf("пропущенные: %q", skipped)
+	}
+
+	// Файл, который запускает winws без аргументов, — сломанная стратегия:
+	// это ошибка, а не пропуск.
+	os.Remove(filepath.Join(dir, "general.bat"))
+	os.Remove(filepath.Join(dir, "my-helper.bat"))
+	broken := "@echo off\r\nstart \"x\" /min \"%BIN%winws.exe\"\r\n"
+	if err := os.WriteFile(filepath.Join(dir, "broken.bat"), []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadDir(dir); err == nil {
+		t.Fatal("ожидалась ошибка для broken.bat")
+	}
 }
 
 func TestExpandV2Placeholders(t *testing.T) {

@@ -482,38 +482,27 @@ func onOff(v bool) string {
 func cmdUpdateIpset(l zapret.Layout) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	n, err := update.Ipset(ctx, l)
+	res, err := update.Ipset(ctx, l)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("lists\\ipset-all.txt обновлён (%d байт).\n", n)
-	reapplied, err := sitelist.ReapplyAutoIPs(l)
-	if err != nil {
-		return fmt.Errorf("восстановление автоIP: %w", err)
-	}
-	if reapplied > 0 {
-		fmt.Printf("Восстановлено автоIP в ipset-all.txt: %d.\n", reapplied)
-	}
+	fmt.Printf("ipset-all.txt: %s.\n", res.Summary())
 	return nil
 }
 
 func cmdUpdateLists(l zapret.Layout) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	n, updates, err := update.UpdateLists(ctx, l)
+	res, err := update.UpdateLists(ctx, l)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("ipset-all.txt обновлён (%d байт).\n", n)
-	for _, u := range updates {
-		fmt.Printf("%s обновлён (%d байт).\n", u.Name, u.Bytes)
+	fmt.Printf("ipset-all.txt: %s.\n", res.Ipset.Summary())
+	for _, u := range res.Hosts {
+		fmt.Printf("%s: %s.\n", u.Name, u.Summary())
 	}
-	reapplied, err := sitelist.ReapplyAutoIPs(l)
-	if err != nil {
-		return fmt.Errorf("восстановление автоIP: %w", err)
-	}
-	if reapplied > 0 {
-		fmt.Printf("Восстановлено автоIP в ipset-all.txt: %d.\n", reapplied)
+	if res.Backup != "" {
+		fmt.Printf("Прежние файлы: %s\n", res.Backup)
 	}
 	fmt.Println("Списки обновлены. Перезапустите zapret, чтобы применить изменения.")
 	return nil
@@ -568,9 +557,9 @@ func cmdUpdateHosts(l zapret.Layout, rest []string) error {
 	return runUpdateHosts(l, *apply)
 }
 
-// runUpdateHosts — общая часть CLI и меню. Без apply только проверяет hosts и
-// сохраняет скачанный блок в utils\hosts.update.txt; с apply ставит его в
-// hosts между маркерами zapretctl (готовый блок заменяется на месте).
+// runUpdateHosts — общая часть CLI и меню. Без apply только считает изменения
+// и сохраняет скачанный блок в utils\hosts.update.txt; с apply вливает его в
+// hosts между маркерами zapretctl, сохраняя чужие записи блока.
 func runUpdateHosts(l zapret.Layout, apply bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -583,7 +572,11 @@ func runUpdateHosts(l zapret.Layout, apply bool) error {
 	if err != nil {
 		return fmt.Errorf("чтение %s: %w", hostsPath, err)
 	}
-	if !update.HostsNeedsUpdate(existing, block) {
+	res, err := update.HostsUpdate(l, existing, block)
+	if err != nil {
+		return err
+	}
+	if !res.Changed {
 		fmt.Printf("hosts в порядке: записи из репозитория уже присутствуют (%s).\n", hostsPath)
 		return nil
 	}
@@ -591,7 +584,7 @@ func runUpdateHosts(l zapret.Layout, apply bool) error {
 	if err := os.WriteFile(candidate, block, 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("hosts требует обновления: в %s нет первой или последней строки блока.\n", hostsPath)
+	fmt.Printf("hosts требует обновления: %s.\n", res.Summary())
 	fmt.Printf("Скачанный блок сохранён: %s\n", candidate)
 	if !apply {
 		fmt.Println("Чтобы обновить блок автоматически (нужен админ): zapretctl update-hosts -apply")
@@ -600,7 +593,7 @@ func runUpdateHosts(l zapret.Layout, apply bool) error {
 	if !winservice.IsElevated() {
 		return errors.New("для изменения hosts нужны права администратора: перезапустите консоль от имени администратора")
 	}
-	backup, err := update.ApplyHosts(hostsPath, block)
+	backup, _, err := update.ApplyHosts(l, hostsPath, block)
 	if err != nil {
 		return err
 	}

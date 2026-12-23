@@ -783,43 +783,32 @@ func (a *guiApp) action(req guiReq) (any, error) {
 
 	case "update-ipset":
 		return a.startJob("update-ipset", "Обновление IPSet", func(ctx context.Context, j *guiJob) (any, error) {
-			j.logf("Скачиваю lists\\ipset-all.txt…")
-			n, err := update.Ipset(ctx, l)
+			j.logf("Скачиваю и вливаю lists\\ipset-all.txt…")
+			res, err := update.Ipset(ctx, l)
 			if err != nil {
 				return nil, err
 			}
-			j.logf("Готово: %d байт.", n)
-			reapplied, err := sitelist.ReapplyAutoIPs(l)
-			if err != nil {
-				return nil, err
-			}
-			if reapplied > 0 {
-				j.logf("Восстановлено автоIP в ipset-all.txt: %d.", reapplied)
-			}
-			j.setMessage("IPSet обновлён")
-			return map[string]any{"bytes": n, "autoIPs": reapplied}, nil
+			j.logf("ipset-all.txt: %s.", res.Summary())
+			j.setMessage("IPSet обновлён — перезапустите zapret")
+			return res, nil
 		})
 
 	case "update-lists":
 		return a.startJob("update-lists", "Обновление всех списков", func(ctx context.Context, j *guiJob) (any, error) {
 			j.logf("Скачиваю списки…")
-			n, updates, err := update.UpdateLists(ctx, l)
+			res, err := update.UpdateLists(ctx, l)
 			if err != nil {
 				return nil, err
 			}
-			j.logf("ipset-all.txt обновлён: %d байт.", n)
-			for _, u := range updates {
-				j.logf("%s обновлён: %d байт.", u.Name, u.Bytes)
+			j.logf("ipset-all.txt: %s.", res.Ipset.Summary())
+			for _, u := range res.Hosts {
+				j.logf("%s: %s.", u.Name, u.Summary())
 			}
-			reapplied, err := sitelist.ReapplyAutoIPs(l)
-			if err != nil {
-				return nil, err
-			}
-			if reapplied > 0 {
-				j.logf("Восстановлено автоIP в ipset-all.txt: %d.", reapplied)
+			if res.Backup != "" {
+				j.logf("Прежние файлы: %s", res.Backup)
 			}
 			j.setMessage("Списки обновлены — перезапустите zapret")
-			return map[string]any{"ipsetBytes": n, "lists": updates, "autoIPs": reapplied}, nil
+			return res, nil
 		})
 
 	case "site-check":
@@ -878,20 +867,24 @@ func (a *guiApp) action(req guiReq) (any, error) {
 			if err := os.WriteFile(candidate, block, 0o644); err != nil {
 				return nil, err
 			}
-			res := map[string]any{"hostsPath": hostsPath, "candidate": candidate, "needsUpdate": false, "applied": false}
-			if !update.HostsNeedsUpdate(existing, block) {
+			merge, err := update.HostsUpdate(l, existing, block)
+			if err != nil {
+				return nil, err
+			}
+			res := map[string]any{"hostsPath": hostsPath, "candidate": candidate, "needsUpdate": false, "applied": false, "summary": merge.Summary()}
+			if !merge.Changed {
 				j.logf("hosts в порядке: записи из репозитория уже присутствуют.")
 				j.setMessage("hosts актуален")
 				return res, nil
 			}
 			res["needsUpdate"] = true
-			j.logf("hosts требует обновления.")
+			j.logf("hosts требует обновления: %s.", merge.Summary())
 			j.logf("Скачанный блок сохранён: %s", candidate)
 			if !req.Apply {
 				j.setMessage("hosts требует обновления")
 				return res, nil
 			}
-			backup, err := update.ApplyHosts(hostsPath, block)
+			backup, _, err := update.ApplyHosts(l, hostsPath, block)
 			if err != nil {
 				return nil, err
 			}

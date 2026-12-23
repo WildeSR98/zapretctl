@@ -232,7 +232,7 @@
             <button id="btnUpdateLists" class="btn">Обновить все списки</button>
             <button id="btnOpenUpdates" class="btn ghost small">Папка updates</button>
           </div>
-          <p class="hint">«Обновить ipset-all.txt» скачивает список IP. «Обновить все списки» дополнительно обновляет <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code> и возвращает авто-добавленные IP.</p>
+          <p class="hint">«Обновить ipset-all.txt» скачивает список IP. «Обновить все списки» дополнительно обновляет <code>list-general.txt</code>, <code>list-google.txt</code>, <code>list-exclude.txt</code>, <code>ipset-exclude.txt</code>. Списки вливаются, а не заменяются: добавленные вами записи и авто-добавленные IP сохраняются.</p>
         </div>
         <div class="panel">
           <h3>Hosts File</h3>
@@ -242,7 +242,7 @@
             <button id="btnCheckHosts" class="btn">Проверить hosts</button>
             <button id="btnApplyHosts" class="btn primary hidden">Обновить блок в hosts</button>
           </div>
-          <p class="hint">Проверяются первая и последняя строки блока из репозитория. Автоматическая запись требует прав администратора и создаёт резервную копию <code>hosts.zapretctl.bak</code>.</p>
+          <p class="hint">Блок из репозитория вливается между маркерами zapretctl: добавленные вручную записи сохраняются, удалённые upstream уходят. Автоматическая запись требует прав администратора и создаёт резервную копию <code>hosts.zapretctl.bak</code>.</p>
         </div>
         <div class="panel">
           <h3>Как обновиться</h3>

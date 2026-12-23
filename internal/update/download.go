@@ -20,16 +20,18 @@ import (
 // сервер.
 var releaseAPIURL = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest"
 
-type releaseAsset struct {
+// ReleaseAsset — файл релиза на GitHub.
+type ReleaseAsset struct {
 	Name   string `json:"name"`
-	Size   int64  `json:"size"`
 	URL    string `json:"browser_download_url"`
 	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
 }
 
-type releaseResponse struct {
+// ReleaseInfo — последний релиз, как его описывает GitHub API.
+type ReleaseInfo struct {
 	TagName string         `json:"tag_name"`
-	Assets  []releaseAsset `json:"assets"`
+	Assets  []ReleaseAsset `json:"assets"`
 }
 
 // DownloadResult — итог скачивания архива обновления.
@@ -40,48 +42,51 @@ type DownloadResult struct {
 	SHA256 string `json:"sha256"`
 }
 
-// DownloadLatest скачивает zip-архив последнего релиза в utils\updates
-// (рядом сохраняется .sha256). Установку/распаковку не выполняет — это
-// осознанно ручной шаг, чтобы не затереть работающую сборку.
-func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(downloaded, total int64)) (DownloadResult, error) {
-	var res DownloadResult
-	apiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseAPIURL, nil)
+// FetchRelease запрашивает у GitHub API последний релиз репозитория.
+func FetchRelease(ctx context.Context, apiURL string) (ReleaseInfo, error) {
+	var rel ReleaseInfo
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return res, err
+		return rel, err
 	}
-	apiReq.Header.Set("Accept", "application/vnd.github+json")
-	apiReq.Header.Set("User-Agent", "zapretctl")
-	apiClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := apiClient.Do(apiReq)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "zapretctl")
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
-		return res, fmt.Errorf("GitHub API: %w", err)
+		return rel, fmt.Errorf("GitHub API: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return res, fmt.Errorf("GitHub API: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return rel, fmt.Errorf("GitHub API: %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
-	var rel releaseResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rel); err != nil {
-		return res, fmt.Errorf("разбор ответа GitHub API: %w", err)
+		return rel, fmt.Errorf("разбор ответа GitHub API: %w", err)
 	}
 	rel.TagName = strings.TrimSpace(rel.TagName)
 	if rel.TagName == "" || strings.ContainsAny(rel.TagName, `/\`) {
-		return res, fmt.Errorf("GitHub API: неожиданный тег релиза %q", rel.TagName)
+		return rel, fmt.Errorf("GitHub API: неожиданный тег релиза %q", rel.TagName)
 	}
-	var asset *releaseAsset
+	return rel, nil
+}
+
+// DownloadAsset скачивает в dir первый файл релиза, подходящий под match.
+// Архив проверяется по SHA-256 до того, как займёт место прежнего: без digest
+// из GitHub целостность не подтвердить — скачивание отклоняется.
+func DownloadAsset(ctx context.Context, rel ReleaseInfo, match func(name string) bool, dir string, progress func(downloaded, total int64)) (DownloadResult, error) {
+	var res DownloadResult
+	var asset *ReleaseAsset
 	for i := range rel.Assets {
-		a := &rel.Assets[i]
-		if strings.HasSuffix(strings.ToLower(a.Name), ".zip") && strings.Contains(strings.ToLower(a.Name), "zapret-discord-youtube") {
-			asset = a
+		if match(rel.Assets[i].Name) {
+			asset = &rel.Assets[i]
 			break
 		}
 	}
 	if asset == nil || asset.URL == "" {
-		return res, fmt.Errorf("в релизе %s не найден zip-архив", rel.TagName)
+		return res, fmt.Errorf("в релизе %s не найден нужный архив", rel.TagName)
 	}
 
-	dir := filepath.Join(layout.Utils, "updates")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return res, err
 	}
@@ -145,8 +150,6 @@ func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(dow
 	if err := tmp.Close(); err != nil {
 		return res, err
 	}
-	// Архив проверяется до того, как займёт место прежнего. Без digest из
-	// GitHub целостность не подтвердить — обновление отклоняется.
 	sum := hex.EncodeToString(h.Sum(nil))
 	if asset.Digest == "" {
 		return res, fmt.Errorf("GitHub не вернул digest архива %s — обновление отклонено: целостность архива не проверить", asset.Name)
@@ -163,4 +166,19 @@ func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(dow
 		return res, err
 	}
 	return DownloadResult{Tag: rel.TagName, Path: dst, Size: done, SHA256: sum}, nil
+}
+
+// DownloadLatest скачивает zip-архив последнего релиза дистрибутива в
+// utils\updates (рядом сохраняется .sha256). Установку/распаковку не
+// выполняет — это осознанно ручной шаг, чтобы не затереть работающую сборку.
+func DownloadLatest(ctx context.Context, layout zapret.Layout, progress func(downloaded, total int64)) (DownloadResult, error) {
+	rel, err := FetchRelease(ctx, releaseAPIURL)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+	isDistroZip := func(name string) bool {
+		name = strings.ToLower(name)
+		return strings.HasSuffix(name, ".zip") && strings.Contains(name, "zapret-discord-youtube")
+	}
+	return DownloadAsset(ctx, rel, isDistroZip, filepath.Join(layout.Utils, "updates"), progress)
 }

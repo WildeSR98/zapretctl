@@ -1,0 +1,71 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Версия из тега совпадает с версией в коде
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "appVersion = \"$v\"" cmd/zapretctl/version.go || {
+            echo "::error::тег $GITHUB_REF_NAME не совпадает с версией в cmd/zapretctl/version.go"
+            exit 1
+          }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Vet и тесты
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Заметки о релизе из CHANGELOG
+        shell: bash
+        run: |
+          awk -v v="$VERSION" '{ sub(/\r$/, "") } $0 == "## " v { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > section.md
+          [ -s section.md ] || { echo "::error::в CHANGELOG.md нет раздела ## $VERSION"; exit 1; }
+          {
+            cat section.md
+            echo
+            echo "[Полный список изменений](https://github.com/$GITHUB_REPOSITORY/blob/main/CHANGELOG.md)"
+          } > notes.md
+      - name: Ресурсы exe (иконка, версия)
+        shell: bash
+        working-directory: cmd/zapretctl
+        run: go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version "$VERSION" --file-version "$VERSION.0"
+      - name: Сборка CLI
+        run: go build -trimpath -ldflags "-s -w" -o dist/zapretctl.exe ./cmd/zapretctl
+      - name: Сборка GUI
+        run: go build -tags gui -trimpath -ldflags "-H=windowsgui -s -w" -o dist/zapretctl-gui.exe ./cmd/zapretctl
+      - name: Версия внутри exe
+        shell: pwsh
+        run: |
+          $out = & .\dist\zapretctl.exe version
+          if ($LASTEXITCODE -ne 0 -or $out -ne "zapretctl $env:VERSION") {
+            Write-Error "неожиданная версия: $out"
+            exit 1
+          }
+      - name: Суммы и архив
+        shell: pwsh
+        run: |
+          Set-Location dist
+          $sums = foreach ($f in "zapretctl.exe", "zapretctl-gui.exe") {
+            "$((Get-FileHash -Algorithm SHA256 $f).Hash.ToLower())  $f"
+          }
+          [System.IO.File]::WriteAllText("$PWD\SHA256SUMS.txt", ($sums -join "`n") + "`n")
+          Compress-Archive -Path zapretctl.exe, zapretctl-gui.exe, SHA256SUMS.txt -DestinationPath "zapretctl-$env:VERSION-windows-amd64.zip"
+      - name: Публикация релиза
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "dist/zapretctl-$VERSION-windows-amd64.zip" --title "zapretctl $VERSION" --notes-file notes.md --verify-tag

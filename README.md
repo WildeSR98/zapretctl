@@ -3,6 +3,44 @@
 Обёртка не заменяет движок: `winws.exe` и драйвер WinDivert остаются в `bin\`.
 Go-код заменяет `general*.bat`, меню `service.bat` и тесты `utils\test zapret.ps1`.
 
+## Быстрый старт
+
+1. Скачайте последний релиз дистрибутива — архив
+   `zapret-discord-youtube-*.zip` на [странице релизов
+   Flowseal](https://github.com/Flowseal/zapret-discord-youtube/releases) — и
+   распакуйте его в удобное место.
+2. Скачайте `zapretctl-<версия>-windows-amd64.zip` из [релизов
+   zapretctl](https://github.com/WildeSR98/zapretctl/releases) и распакуйте
+   `zapretctl.exe` и `zapretctl-gui.exe` в корень распакованного дистрибутива —
+   рядом с `general.bat`.
+3. Запустите `zapretctl-gui.exe`.
+4. На вкладке «Главная» выберите стратегию и нажмите «Запустить»: обход
+   работает, пока запущен движок. Чтобы обход начинался вместе с Windows —
+   «Установить службу с выбранной стратегией».
+5. Если стратегия не помогает — вкладка «Тесты»: прогоните тесты и нажмите
+   «Применить лучшую».
+
+Берите zapretctl только из релизов этого репозитория и сверяйте контрольные
+суммы с `SHA256SUMS.txt` из архива.
+
+## Не работает
+
+- **SmartScreen или антивирус ругается на файлы.** Драйвер WinDivert
+  перехватывает трафик, и часть защитников считает это подозрительным. В
+  SmartScreen: «Подробнее» → «Выполнить в любом случае». В антивирусе:
+  добавьте папку дистрибутива в исключения. Файлы — только из официальных
+  релизов, архивы из других мест могут быть чем угодно.
+- **Окно не открывается: «Не удалось запустить WebView2».** Нужен Microsoft
+  Edge WebView2 Runtime — в Windows 11 и в обновлённой Windows 10 он обычно уже
+  есть; иначе поставьте Evergreen Standalone Installer со [страницы
+  Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Windows 10 старее 1809.** Не поддерживается: окну нужен WebView2, а логу
+  движка — псевдоконсоль (`CreatePseudoConsole` появилась в 1809), поэтому
+  `run` на такой системе завершится ошибкой.
+- **Что приложить к сообщению о проблеме:** вывод `zapretctl version` и
+  `zapretctl status`, последний лог со вкладки «Главная» и отчёт с вкладки
+  «Диагностика».
+
 ## Запуск
 
 | Файл | Что это |
@@ -27,6 +65,17 @@ go build -tags gui -ldflags "-H=windowsgui -s -w" -o zapretctl-gui.exe .\cmd\zap
 
 Тег `gui` включает запуск окна без аргументов для GUI-сборки; консольная
 сборка без аргументов по-прежнему показывает терминальное меню.
+
+Такая сборка остаётся без иконки и версии в свойствах файла — их добавляет
+`go-winres` (`cmd/zapretctl/winres/`). Чтобы собрать как в релизе, перед
+сборкой выполните в `cmd\zapretctl`:
+
+```powershell
+go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.3.1 --file-version 0.3.1.0
+```
+
+Версия zapretctl лежит в `cmd/zapretctl/version.go` (`appVersion`), её
+показывают `zapretctl version` и строка состояния GUI.
 
 Корень zapret ищется так: `--root`, затем `ZAPRET_ROOT`, затем текущий каталог,
 каталог exe и его родитель. Корнем считается каталог, где есть `bin\winws.exe`.
@@ -79,6 +128,7 @@ TgWsProxy на 1080) GUI не имеет. Ссылки из интерфейса
 | `run ИМЯ` | запуск `winws.exe` (проверяет, что он ещё не запущен и служба не установлена; пишет лог в `utils\logs`) |
 | `stop` | остановить службу zapret (если запущена) и все `winws.exe` |
 | `status` | службы `zapret`, `WinDivert` и процесс `winws.exe` |
+| `version` | версия zapretctl |
 | `install ИМЯ` / `uninstall` | служба `zapret` поверх `winws.exe` (нужен админ) |
 | `game-filter [off\|all\|tcp\|udp]` | показать/сменить Game Filter |
 | `ipset-filter [loaded\|none\|any\|cycle]` | показать/переключить IPSet Filter |
@@ -295,6 +345,8 @@ winws сделана в cygwin и при выводе в файл буфериз
 ```
 zapretctl/
   cmd/zapretctl/main.go         CLI: команды и вывод
+  cmd/zapretctl/version.go      версия zapretctl (appVersion)
+  cmd/zapretctl/winres/         иконка и версия для свойств exe (go-winres)
   cmd/zapretctl/menu.go         терминальное меню
   cmd/zapretctl/tests.go        прогон стратегий, отчёты, DPI/standard
   cmd/zapretctl/gui.go          окно WebView2, single-instance, UAC-перезапуск
@@ -358,6 +410,15 @@ panic. Теперь проверяется `int32(res) < 0` и выводятс�
 - Диагностика: кнопка «Сохранить отчёт» пишет текст в
   `utils\test results\diagnostics-<дата>.txt`.
 - CI: `.github/workflows/ci.yml` (go vet, go test, сборка CLI и GUI).
+
+### Релиз
+
+1. В `cmd/zapretctl/version.go` обновите `appVersion`, в `CHANGELOG.md`
+   добавьте раздел `## X.Y.Z` — по нему собираются заметки о релизе.
+2. Закоммитьте и поставьте тег: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. `.github/workflows/release.yml` проверит, что версия в коде совпадает с
+   тегом, прогонит тесты, соберёт оба exe с иконкой и версией и приложит к
+   релизу `zapretctl-X.Y.Z-windows-amd64.zip` вместе с `SHA256SUMS.txt`.
 
 ## Лицензия
 

@@ -48,6 +48,14 @@
 - Одна атомарная запись файлов для списков, настроек и автообновления
   (`internal/fileutil`).
 - CI: `actions/checkout@v7`, `actions/setup-go@v7`.
+- `zapretctl version` и версия zapretctl в строке состояния GUI рядом с
+  версией дистрибутива.
+- Релизные exe — с иконкой и версией в свойствах файла; окно GUI использует
+  иконку из ресурсов.
+- Релиз по тегу `vX.Y.Z`: `.github/workflows/release.yml` собирает архив
+  `zapretctl-X.Y.Z-windows-amd64.zip` с `SHA256SUMS.txt`, заметки берутся из
+  раздела changelog.
+- README: быстрый старт и раздел «Не работает»; лицензия MIT.
 
 ## 0.3.0
 

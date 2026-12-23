@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"zapretctl/internal/appupdate"
 	"zapretctl/internal/diag"
 	"zapretctl/internal/selfupdate"
 	"zapretctl/internal/sitelist"
@@ -56,6 +57,8 @@ const usageText = `zapretctl — Go-обёртка вокруг zapret-discord-y
   download-update               скачать zip последнего релиза в utils\updates (без установки)
   auto-update                   автоматически скачать и установить последнюю версию (с бэкапом)
   rollback-update               откатить последнее автообновление
+  self-update                   обновить сам zapretctl до последнего релиза
+  self-rollback                 вернуть прежнюю версию zapretctl
   test [-all] [-dpi] [-init 5s] [-timeout 5s] [-workers 8] [-host ХОСТ] [ИМЯ...]
                                 standard — проверка utils\targets.txt, -dpi — DPI checkers
   diagnose                      неразрушающая диагностика (службы, конфликты, hosts, DNS)
@@ -129,6 +132,8 @@ func main() {
 	}
 
 	cmd, rest := args[0], args[1:]
+	// Файлы *.old.exe остаются от самообновления, пока их кто-то выполняет.
+	appupdate.CleanOld()
 	switch cmd {
 	case "gui":
 		runGUI(layout)
@@ -180,6 +185,10 @@ func main() {
 		err = cmdAutoUpdate(layout)
 	case "rollback-update":
 		err = cmdRollbackUpdate(layout)
+	case "self-update":
+		err = cmdSelfUpdate(layout)
+	case "self-rollback":
+		err = cmdSelfRollback(layout)
 	case "diagnose":
 		err = cmdDiagnose(layout)
 	case "test":
@@ -617,7 +626,7 @@ func cmdCheckUpdates(l zapret.Layout, rest []string) error {
 	}
 	if local == remote {
 		fmt.Printf("Установлена последняя версия: %s\n", local)
-		return nil
+		return appUpdateHint()
 	}
 	fmt.Printf("Доступна новая версия: %s (установлена %s)\n", remote, local)
 	fmt.Printf("Release page: %s%s\nDownload: %s\n", update.ReleasesURL, remote, update.LatestURL)
@@ -626,6 +635,49 @@ func cmdCheckUpdates(l zapret.Layout, rest []string) error {
 			return fmt.Errorf("открытие браузера: %w", err)
 		}
 	}
+	return appUpdateHint()
+}
+
+// appUpdateHint сообщает, если для самого zapretctl есть более новый релиз.
+func appUpdateHint() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	info, err := appupdate.CheckLatest(ctx)
+	if err != nil {
+		return err
+	}
+	if newer, _ := appupdate.IsNewer(info.Version, appVersion); newer {
+		fmt.Printf("Доступна новая версия zapretctl: %s (у вас %s) — zapretctl self-update\n", info.Version, appVersion)
+	}
+	return nil
+}
+
+func logToConsole(format string, args ...any) {
+	fmt.Printf(format+"\n", args...)
+}
+
+// cmdSelfUpdate обновляет файлы zapretctl до последнего релиза.
+func cmdSelfUpdate(l zapret.Layout) error {
+	res, err := appupdate.Install(context.Background(), l, appVersion, logToConsole)
+	if errors.Is(err, appupdate.ErrAlreadyLatest) {
+		fmt.Printf("Установлена последняя версия zapretctl: %s\n", res.To)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println("Открытое окно zapretctl перезапустите. Служба и движок не перезапускались:")
+	fmt.Println("для них новая версия вступит в силу при следующем запуске.")
+	fmt.Println("Вернуть прежнюю версию: zapretctl self-rollback")
+	return nil
+}
+
+// cmdSelfRollback возвращает прежнюю версию zapretctl из резервной копии.
+func cmdSelfRollback(l zapret.Layout) error {
+	if _, err := appupdate.Rollback(l, appVersion, logToConsole); err != nil {
+		return err
+	}
+	fmt.Println("Открытое окно zapretctl перезапустите.")
 	return nil
 }
 

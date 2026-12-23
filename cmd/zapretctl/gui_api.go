@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"zapretctl/internal/appupdate"
 	"zapretctl/internal/diag"
 	"zapretctl/internal/probe"
 	"zapretctl/internal/selfupdate"
@@ -38,6 +39,8 @@ type guiApp struct {
 	nextJobID   int64
 	lastVersion *versionCheckInfo
 	lastDiag    []diag.Check
+	appUpdate   *appupdate.Status
+	restarting  bool // окно уже перезапускается после самообновления
 }
 
 type versionCheckInfo struct {
@@ -362,11 +365,13 @@ func (a *guiApp) status() (any, error) {
 	a.mu.Lock()
 	lastVC := a.lastVersion
 	lastDiag := a.lastDiag
+	appUpd := a.appUpdate
 	a.mu.Unlock()
 	data := map[string]any{
 		"root":         l.Root,
 		"version":      version,
 		"appVersion":   appVersion,
+		"appUpdate":    appUpd,
 		"hostsPath":    update.HostsPath(),
 		"elevated":     winservice.IsElevated(),
 		"winwsRunning": winws.Running(),
@@ -721,6 +726,32 @@ func (a *guiApp) action(req guiReq) (any, error) {
 			j.logf("Служба zapret удалена.")
 			j.setMessage("Служба удалена")
 			return map[string]any{}, nil
+		})
+
+	case "self-update":
+		return a.startJob("self-update", "Обновление zapretctl", func(ctx context.Context, j *guiJob) (any, error) {
+			res, err := appupdate.Install(ctx, a.layout, appVersion, j.logf)
+			if errors.Is(err, appupdate.ErrAlreadyLatest) {
+				j.setMessage("Установлена последняя версия zapretctl")
+				return res, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			j.setMessage(fmt.Sprintf("zapretctl обновлён: %s → %s. Окно сейчас перезапустится.", res.From, res.To))
+			a.restartSoon()
+			return res, nil
+		})
+
+	case "self-rollback":
+		return a.startJob("self-rollback", "Возврат прежней версии zapretctl", func(ctx context.Context, j *guiJob) (any, error) {
+			res, err := appupdate.Rollback(a.layout, appVersion, j.logf)
+			if err != nil {
+				return nil, err
+			}
+			j.setMessage(fmt.Sprintf("zapretctl возвращён к версии %s. Окно сейчас перезапустится.", res.To))
+			a.restartSoon()
+			return res, nil
 		})
 
 	case "check-updates":
@@ -1133,6 +1164,74 @@ func (a *guiApp) autoUpdateAction() (any, error) {
 		a.mu.Unlock()
 		j.setMessage(res.Message)
 		return res, nil
+	})
+}
+
+// selfUpdateLoop следит за релизами самого zapretctl: при запуске окна и раз
+// в 6 часов. Найдя новую версию и дождавшись свободной от фоновых задач
+// минуты, обновляет файлы программы и перезапускает окно; служба и движок не
+// перезапускаются.
+func (a *guiApp) selfUpdateLoop() {
+	delay := 6 * time.Hour
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		info, err := appupdate.CheckLatest(ctx)
+		cancel()
+		st := appupdate.Status{Local: appVersion, CheckedAt: time.Now().Format("15:04:05"), CanRollback: appupdate.CanRollback(a.layout)}
+		if err != nil {
+			st.Error = err.Error()
+		} else {
+			st.Latest = info.Version
+			st.Available, _ = appupdate.IsNewer(info.Version, appVersion)
+		}
+		a.mu.Lock()
+		a.appUpdate = &st
+		job, restarting := a.job, a.restarting
+		a.mu.Unlock()
+		if st.Available && !restarting {
+			if job == nil || !job.isRunning() {
+				a.applyAppUpdate()
+				return
+			}
+			delay = time.Minute // окно занято фоновой задачей — повторить скорее
+		}
+		time.Sleep(delay)
+	}
+}
+
+// applyAppUpdate обновляет файлы программы до последнего релиза и
+// перезапускает окно. При ошибке окно продолжает работать.
+func (a *guiApp) applyAppUpdate() {
+	if _, err := appupdate.Install(context.Background(), a.layout, appVersion, nil); err != nil {
+		a.mu.Lock()
+		if a.appUpdate != nil {
+			a.appUpdate.Error = err.Error()
+		}
+		a.mu.Unlock()
+		return
+	}
+	a.restartSoon()
+}
+
+// restartSoon перезапускает окно новой версией — с задержкой, чтобы задача
+// успела показать результат.
+func (a *guiApp) restartSoon() {
+	a.mu.Lock()
+	if a.restarting {
+		a.mu.Unlock()
+		return
+	}
+	a.restarting = true
+	a.mu.Unlock()
+	time.AfterFunc(1500*time.Millisecond, func() {
+		if err := relaunchGUI(a.layout); err != nil {
+			a.mu.Lock()
+			a.restarting = false
+			if a.appUpdate != nil {
+				a.appUpdate.Error = "не удалось перезапустить окно: " + err.Error()
+			}
+			a.mu.Unlock()
+		}
 	})
 }
 

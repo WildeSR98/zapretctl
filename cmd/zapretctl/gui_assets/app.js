@@ -262,6 +262,12 @@ function applyStatus(st) {
   $("serviceStrategy").textContent = z.installed && z.strategy ? "Стратегия службы: " + z.strategy : "";
   $("btnInstall").textContent = z.installed ? "Переустановить службу с выбранной стратегией" : "Установить службу с выбранной стратегией";
   $("btnStartService").classList.toggle("hidden", !(z.installed && z.state === "STOPPED"));
+  const au = st.appUpdate;
+  $("appUpdateText").textContent = !au ? "проверка…"
+    : au.error ? "не удалось проверить: " + au.error
+    : au.available ? "установлена " + au.local + " · доступна " + au.latest
+    : "установлена последняя версия (" + au.local + ")";
+  $("btnSelfRollback").classList.toggle("hidden", !(au && au.canRollback));
   if ($("verCurrent")) $("verCurrent").textContent = st.version || "—";
 
   const runHint = $("runHint");
@@ -911,6 +917,25 @@ function wireEvents() {
       okText: "Откатить",
       cancelText: "Отмена",
       onOk: () => { startAction({ type: "rollback-update" }); },
+    });
+  });
+  $("btnSelfUpdate").addEventListener("click", () => {
+    const au = state.status && state.status.appUpdate;
+    openModal({
+      title: "Обновить zapretctl?",
+      text: (au && au.available ? "Будет установлена версия " + au.latest + ". " : "") + "После обновления окно перезапустится. Служба и движок продолжат работать.",
+      okText: "Обновить",
+      cancelText: "Отмена",
+      onOk: () => { startAction({ type: "self-update" }); },
+    });
+  });
+  $("btnSelfRollback").addEventListener("click", () => {
+    openModal({
+      title: "Вернуть прежнюю версию zapretctl?",
+      text: "Файлы программы будут заменены версией, которая стояла до последнего обновления. После этого окно перезапустится.",
+      okText: "Вернуть",
+      cancelText: "Отмена",
+      onOk: () => { startAction({ type: "self-rollback" }); },
     });
   });
   $("autoInstallUpdates").addEventListener("change", () => {

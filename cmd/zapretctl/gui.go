@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 	webview2 "github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
 
+	"zapretctl/internal/appupdate"
 	"zapretctl/internal/zapret"
 )
 
@@ -81,6 +83,9 @@ func runGUI(layout zapret.Layout) {
 
 	app := newGUIApp(layout)
 	setupTray(w)
+	// Файлы *.old.exe остаются от самообновления, пока их кто-то выполняет.
+	appupdate.CleanOld()
+	go app.selfUpdateLoop()
 	if err := w.Bind("zret", app.handle); err != nil {
 		showMessageBox("Не удалось подключить интерфейс к Go-коду:\n" + err.Error())
 		return
@@ -129,6 +134,40 @@ func relaunchElevated(layout zapret.Layout) error {
 func mustUTF16(s string) *uint16 {
 	p, _ := windows.UTF16PtrFromString(s)
 	return p
+}
+
+// relaunchGUI запускает новый экземпляр окна после самообновления — файлы
+// программы уже заменены — и завершает текущий. Права наследуются.
+func relaunchGUI(layout zapret.Layout) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	args := []string{"--root", layout.Root}
+	guiExe := filepath.Join(filepath.Dir(exe), "zapretctl-gui.exe")
+	if _, err := os.Stat(guiExe); err == nil {
+		exe = guiExe // GUI-сборка без команды открывает окно
+	} else {
+		args = append(args, "gui")
+	}
+	// Отпускаем mutex, иначе новый экземпляр решит, что приложение уже открыто.
+	if guiMutex != 0 {
+		_ = windows.CloseHandle(guiMutex)
+		guiMutex = 0
+	}
+	// HideWindow здесь не годится: со флагом STARTF_USESHOWWINDOW первый вызов
+	// ShowWindow нового окна использует его значение, и окно осталось бы скрытым.
+	relaunch := exec.Command(exe, args...)
+	relaunch.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+	if err := relaunch.Start(); err != nil {
+		if h, e := windows.CreateMutex(nil, false, mustUTF16(`Local\zapretctl-gui`)); e == nil {
+			guiMutex = h
+		}
+		return err
+	}
+	_ = relaunch.Process.Release()
+	time.AfterFunc(700*time.Millisecond, func() { os.Exit(0) })
+	return nil
 }
 
 // guiDataDir выбирает первый доступный для записи каталог данных WebView2.

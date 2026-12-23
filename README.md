@@ -107,11 +107,14 @@ go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.
   карточка «С чего начать» (пока не установлена служба и не запущен движок);
   выбор стратегии, «Запустить» / «Остановить», установка/удаление службы,
   «Запустить службу» и стратегия установленной службы (установленную службу
-  можно переустановить с выбранной стратегией); переключатели Game Filter,
-  IPSet Filter, Auto-Update Check; папка логов winws.
-- **Стратегии** — 20 стратегий из `general*.bat` с кратким описанием
+  можно переустановить с выбранной стратегией); переключатели Game Filter
+  (с диапазонами портов TCP/UDP), IPSet Filter, Auto-Update Check; режим
+  YouTube WS (в сборке 2.x); папка логов winws.
+- **Стратегии** — стратегии из `general*.bat` с кратким описанием
   (multisplit / fake / fake TLS / fake QUIC / seqovl), поиск и предпросмотр
-  реальных аргументов `winws.exe`.
+  реальных аргументов `winws.exe`; «Заготовки пакетов (Active Fakes)» —
+  какая заготовка `*.bin` из `bin` подставляется для Discord UDP и для
+  Game Filter UDP и её замена.
 - **Тесты** — Standard или DPI checkers, выбор стратегий, пауза/таймаут/потоки,
   прогресс с отменой, живой лог, итоговая таблица, «Применить лучшую»,
   история отчётов в `utils\test results`.
@@ -124,10 +127,11 @@ go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --product-version 0.
   исключения из репозитория), проверка и обновление блока hosts между маркерами
   (с резервной копией), ссылки на релиз; панель «Сам zapretctl» — своя версия,
   обновление до последнего релиза и возврат прежней версии.
-- **Диагностика** — неразрушающие проверки: BFE, системный прокси, Adguard,
-  Killer, Intel Connectivity Network, Check Point, SmartByte, VPN-службы,
-  драйвер WinDivert, Secure DNS, hosts и YouTube, зависший WinDivert,
-  конкурирующие обходы (GoodbyeDPI/discordfix_zapret/winws1/winws2).
+- **Диагностика** — неразрушающие проверки: BFE, системный прокси, TCP
+  timestamps, Adguard, Killer, Intel Connectivity Network, Check Point,
+  SmartByte, кириллица в пути, OneDrive, VPN-службы, драйвер WinDivert,
+  Secure DNS, hosts и YouTube, зависший WinDivert, конкурирующие обходы
+  (GoodbyeDPI/discordfix_zapret/winws1/winws2).
 - Внизу — панель фоновой задачи: прогресс-бар, отмена, лог, «Скрыть».
 - Все длительные операции (тесты, обновления, установка службы) идут в
   горутинах; UI опрашивает их состояние, поэтому окно не подвисает.
@@ -155,8 +159,10 @@ TgWsProxy на 1080) GUI не имеет. Ссылки из интерфейса
 | `status` | службы `zapret`, `WinDivert` и процесс `winws.exe` |
 | `version` | версия zapretctl |
 | `install ИМЯ` / `uninstall` | служба `zapret` через `zapretctl svchost` (с логом движка; нужен админ) |
-| `game-filter [off\|all\|tcp\|udp]` | показать/сменить Game Filter |
+| `game-filter [-tcp ДИАПАЗОН] [-udp ДИАПАЗОН] [off\|all\|tcp\|udp]` | показать/сменить Game Filter и диапазоны его портов (например `1024-1934,1936-65535`; только 2.x) |
 | `ipset-filter [loaded\|none\|any\|cycle]` | показать/переключить IPSet Filter |
+| `youtube-ws [disabled\|ws-fake\|ws-disorder\|ws-disorder2]` | показать/переключить режим YouTube WS (только 2.x) |
+| `fakes [discord\|game ИМЯ]` | заготовки `*.bin` из `bin`: список и активные; с `discord`/`game` — сделать заготовку ИМЯ (имя или номер) активной |
 | `auto-update-check [on\|off\|toggle]` | авто-проверка обновлений при `run` |
 | `update-ipset` | скачать и влить `lists\ipset-all.txt` (пользовательские записи сохраняются) |
 | `update-lists` | обновить ipset и репозитарные `list-general.txt`, `list-google.txt`, `list-exclude.txt`, `ipset-exclude.txt` слиянием (всё или ничего: файлы меняются, только если скачались все) |
@@ -170,6 +176,10 @@ TgWsProxy на 1080) GUI не имеет. Ссылки из интерфейса
 | `self-rollback` | вернуть прежнюю версию zapretctl из резервной копии |
 | `test [-all] [-dpi] [-init 5s] [-timeout 5s] [-workers 8] [-host ХОСТ] [ИМЯ...]` | тесты стратегий |
 | `diagnose` | неразрушающая диагностика |
+| `clear-discord-cache` | закрыть запущенный Discord и очистить Cache / Code Cache / GPUCache всех его каналов |
+| `remove-windivert` | остановить и удалить службу WinDivert, если `winws.exe` не запущен (нужен админ) |
+| `remove-conflicts` | удалить конкурирующие обходы: GoodbyDPI, discordfix_zapret, winws1/winws2 (нужен админ) |
+| `enable-timestamps` | включить TCP timestamps (нужен админ) |
 | `gui` | открыть WebView2-окно из консольной сборки |
 | `setup [ПАПКА]` | первая настройка: скачать последний релиз дистрибутива в ПАПКУ (по умолчанию `%ProgramData%\zapretctl\zapret`), перенести файлы zapretctl в `%ProgramData%\zapretctl`, создать ярлык в меню «Пуск» |
 | `menu` | терминальное меню |
@@ -197,8 +207,20 @@ TgWsProxy на 1080) GUI не имеет. Ссылки из интерфейса
 | `%GameFilterUDP%` | `{GAME_UDP}` | диапазон из `utils\game_filter.enabled` |
 
 Game Filter: `all` → оба диапазона `1024-65535`, `tcp`/`udp` → только
-соответствующий, нет файла → оба `12` (как в `service.bat`). После смены
-режима нужен перезапуск zapret.
+соответствующий, нет файла → оба `12` (как в `service.bat`). Диапазоны портов
+можно задать свои (`zapretctl game-filter -tcp 1024-1934,1936-65535 -udp
+1024-2000` или поля на главной вкладке) — при смене режима они сохраняются;
+некорректное значение в файле заменяется стандартным. После смены режима или
+диапазонов нужен перезапуск zapret.
+
+В сборке 2.x стратегии получают ещё `%YoutubeWSOptions%` и `%YoutubeWSProfile%`
+из `utils\youtube_ws.enabled` (`zapretctl youtube-ws`); без файла —
+`ws-disorder`, как в `service.bat`.
+
+Стратегии с `fake` подставляют заготовки `bin\ACTIVE_DISCORD_UDP.bin` и
+`bin\ACTIVE_GAME_UDP.bin`. `zapretctl fakes` показывает, какая из заготовок
+`*.bin` совпадает с ними по SHA-256, а `zapretctl fakes discord|game ИМЯ`
+(или панель на вкладке «Стратегии») заменяет активную заготовку.
 
 В `general*.bat` 2.x группы аргументов внутри `^`-продолжения разделены
 пустыми строками — парсер их пропускает, как и `cmd.exe`.
@@ -404,8 +426,11 @@ cygwin и при выводе в файл буферизует весь выво
 
 `diagnose` и вкладка «Диагностика» в GUI выполняют только чтение. В отличие
 от исходного `service.bat`, они **не** удаляют WinDivert/конфликтующие службы,
-не очищают кэш Discord и не включают TCP timestamps — только сообщают о
-проблемах и дают ссылки.
+не очищают кэш Discord и не включают TCP timestamps сами — только сообщают о
+проблемах и дают ссылки. Исправления запускаются отдельно: в GUI — кнопками
+(с подтверждением), в CLI — командами `clear-discord-cache`,
+`remove-windivert`, `remove-conflicts`, `enable-timestamps`; они работают и
+без дистрибутива рядом.
 
 ## Структура
 
@@ -452,7 +477,8 @@ panic. Теперь проверяется `int32(res) < 0` и выводятс�
   `rollback-update`.
 - Диагностика не исправляет ничего сама: исправления (WinDivert, конфликтующие
   службы, TCP timestamps, кэш Discord) запускаются только по кнопке с
-  подтверждением и требуют прав администратора.
+  подтверждением; все, кроме очистки кэша Discord, требуют прав
+  администратора.
 - Тесты и ручной запуск на время своей работы останавливают обход: тесты
   останавливают службу (и запускают её снова) либо запущенный вручную winws.exe
   (восстанавливают его в конце, в том числе при отмене или ошибке).

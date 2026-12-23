@@ -2,6 +2,23 @@
 
 ## 0.4.0
 
+- Паритет с меню `service.bat` 2.0:
+  - режим YouTube WS (`disabled`, `ws-fake`, `ws-disorder`, `ws-disorder2`) —
+    `zapretctl youtube-ws` и панель на главной вкладке;
+  - заготовки `ACTIVE_DISCORD_UDP.bin` и `ACTIVE_GAME_UDP.bin`: активная
+    узнаётся по SHA-256 и заменяется любой другой из `bin` — `zapretctl fakes`
+    и панель «Заготовки пакетов» на вкладке «Стратегии»;
+  - свои диапазоны портов Game Filter (`zapretctl game-filter -tcp … -udp …`,
+    поля на главной вкладке, пункт меню) с проверкой как в `service.bat`;
+  - диагностика проверяет TCP timestamps, кириллицу в пути и папку OneDrive;
+  - исправления доступны из консоли: `clear-discord-cache`, `remove-windivert`,
+    `remove-conflicts`, `enable-timestamps` — дистрибутив рядом не нужен.
+- Исправлено: смена режима Game Filter в сборке 2.x стирала заданные
+  диапазоны портов; некорректное значение в `game_filter.enabled` попадало
+  в аргументы движка.
+- Очистка кэша Discord, как в `service.bat`, охватывает все каналы (Stable,
+  PTB, Canary, Development) и закрывает запущенный Discord; права
+  администратора для неё не нужны.
 - Первый запуск без дистрибутива: окно показывает настройку — скачивает
   последний релиз Flowseal (SHA-256 сверяется с отпечатком релиза),
   распаковывает его в `%ProgramData%\zapretctl\zapret` или выбранную пустую
